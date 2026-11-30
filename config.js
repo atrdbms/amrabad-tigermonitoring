@@ -18,7 +18,7 @@ window.ATR_CONFIG = {
   // The site loads every record through this link, and only after a staff member signs in.
   // The Google Sheet itself must stay private (NOT "Published to the web").
   // Staff accounts are kept in the "Users" tab of the sheet. See README → "Sign-in and data protection".
-  apiUrl: "https://script.google.com/macros/s/AKfycbzYqhLVslrvbQeZxoeexx6s4z5nlAl1-GRJBX4sNqF1_ui_bUp1lMW97CbsQCwTS-r1/exec",
+  apiUrl: "https://script.google.com/macros/s/AKfycbz0mBwhC6RFoTsmZHqUkPoS3iHf95bb6-D99nSa-lsgTNh7cXoe2xW4O4Mzy7koC1lFdg/exec",
 
   // Tiger profile photos (optional). Easiest: add a tab named "Tiger_Profiles" to the
   // sheet with columns  Tiger_ID | Profile_Photo_URL | Name | Remarks ; it is read
