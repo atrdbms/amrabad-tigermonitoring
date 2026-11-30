@@ -350,3 +350,18 @@ table.pivot tr.tot td, table.pivot td:last-child { font-weight: 700; background:
 body.no-scroll { overflow: hidden; }
 .modal, .lightbox { z-index: 6000; }
 .toast { z-index: 6500; }
+
+/* ---------- sign-in ---------- */
+body.locked > *:not(#loginScreen) { display: none !important; }
+.login-screen { display: none; }
+body.locked .login-screen { display: flex; position: fixed; inset: 0; z-index: 5000; align-items: center; justify-content: center;
+  background: radial-gradient(circle at 15% 0, #3c7a26 0, transparent 55%), linear-gradient(100deg, var(--g800) 0%, var(--g700) 55%, #5a4310 100%); }
+.login-box { background: #fff; border-radius: 12px; border-top: 5px solid var(--or); box-shadow: 0 10px 40px #0006; padding: 26px 28px; width: min(380px, 92vw); display: flex; flex-direction: column; gap: 12px; }
+.login-box h2 { margin: 0; color: var(--g900); font-size: 20px; }
+.login-t-small { font-size: 12px; font-weight: 700; color: var(--or-d); text-transform: uppercase; letter-spacing: .8px; }
+.login-box label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; font-weight: 600; color: var(--muted); }
+.login-box label.chk { flex-direction: row; align-items: center; gap: 6px; font-weight: 500; }
+.login-box input:not([type=checkbox]) { padding: 9px 10px; border: 1px solid #c8d1c2; border-radius: 6px; font: inherit; color: var(--ink); }
+.login-box .btn { justify-content: center; padding: 10px; }
+#loginMsg.err { color: var(--warn); font-weight: 600; }
+body.role-view [data-edit], body.role-view #addRecBtn { display: none !important; }

@@ -1,6 +1,7 @@
 /* Amrabad Tiger Reserve – Tiger Monitoring Management System
- * Static site: reads the published Google Sheet CSV live, then filters,
- * maps on satellite imagery, and builds a printable / exportable report. */
+ * Static site: after a staff sign-in, reads the Google Sheet live through the Apps Script
+ * service (apps-script/Code.gs), then filters, maps on satellite imagery, and builds a
+ * printable / exportable report. The sheet itself is private; nothing loads without sign-in. */
 (function () {
   "use strict";
   const CFG = window.ATR_CONFIG;
@@ -99,19 +100,84 @@
     return tigerColor.get(key);
   }
 
+  // ---------- sign-in ----------
+  const API = CFG.apiUrl || CFG.editApiUrl;
+  const TOKEN_KEY = "atr_session";
+  const session = () => { try { return JSON.parse(sessionStorage.getItem(TOKEN_KEY) || localStorage.getItem(TOKEN_KEY) || "null"); } catch (e) { return null; } };
+  function setSession(s, remember) {
+    sessionStorage.removeItem(TOKEN_KEY); localStorage.removeItem(TOKEN_KEY);
+    if (s) (remember ? localStorage : sessionStorage).setItem(TOKEN_KEY, JSON.stringify(s));
+  }
+  async function api(action, extra = {}) {
+    const s = session();
+    const res = await fetch(API, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" },
+      body: JSON.stringify(Object.assign({ action, token: s && s.token }, extra)) });
+    const out = await res.json();
+    if (out.auth) { signOut(out.error); throw new Error(out.error || "Please sign in again."); }
+    return out;
+  }
+  function showLogin(msg) {
+    document.body.classList.add("locked");
+    $("#loginMsg").textContent = msg || ""; $("#loginMsg").className = msg ? "small err" : "small";
+    $("#loginPass").value = "";
+    setTimeout(() => $(($("#loginUser").value ? "#loginPass" : "#loginUser")).focus(), 50);
+  }
+  function unlock(s) {
+    document.body.classList.remove("locked");
+    document.body.classList.toggle("role-view", s.role !== "edit");
+    $("#whoami").textContent = "👤 " + s.user;
+    switchView((document.querySelector(".menu.active") || {}).dataset?.view || "dashboard");
+  }
+  function signOut(msg) {
+    setSession(null);
+    state.rawRows = []; state.records = []; state.filtered = [];
+    showLogin(msg);
+  }
+  async function doLogin(ev) {
+    ev.preventDefault();
+    const msg = $("#loginMsg");
+    if (!API) { msg.textContent = "The data service link is missing in config.js → apiUrl."; msg.className = "small err"; return; }
+    $("#loginBtn").disabled = true; msg.className = "small"; msg.textContent = "Signing in…";
+    try {
+      const out = await api("login", { username: $("#loginUser").value.trim(), password: $("#loginPass").value });
+      if (!out.ok) throw new Error(out.error || "Sign-in failed.");
+      setSession({ token: out.token, user: out.user, role: out.role, exp: out.exp }, $("#loginRemember").checked);
+      $("#loginPass").value = ""; msg.textContent = "";
+      unlock(session());
+      load();
+    } catch (err) {
+      msg.textContent = err.message; msg.className = "small err";
+    } finally { $("#loginBtn").disabled = false; }
+  }
+
   // ---------- load ----------
-  function load() {
+  // Sheet rows arrive as arrays (first row = headers); turn them into objects like a CSV parser would.
+  function toObjects(aoa) {
+    if (!aoa || !aoa.length) return { headers: [], rows: [] };
+    const seen = {};
+    const H = aoa[0].map((h) => { h = String(h).trim(); if (!h) return ""; if (seen[h]) return h + "_" + seen[h]++; seen[h] = 1; return h; });
+    const rows = aoa.slice(1).filter((r) => r.some((v) => String(v).trim() !== ""))
+      .map((r) => Object.fromEntries(H.map((h, i) => [h, r[i] ?? ""]).filter(([h]) => h)));
+    return { headers: H.filter(Boolean), rows };
+  }
+  async function load() {
+    const s = session();
+    if (!s || !s.token || (s.exp && Date.now() > s.exp)) { signOut(s ? "Your session ended. Please sign in again." : ""); return; }
+    unlock(s);
     setStatus("Loading data from Google Sheet…");
-    const url = CFG.csvUrl + (CFG.csvUrl.includes("?") ? "&" : "?") + "_=" + Date.now();
-    Papa.parse(url, {
-      download: true, header: true, skipEmptyLines: "greedy",
-      transformHeader: (h) => h.trim(),
-      complete: (res) => {
-        if (!res.data || !res.data.length) { setStatus("The sheet returned no rows.", true); return; }
-        ingest(res.meta.fields.filter((f) => f !== ""), res.data);
-      },
-      error: (err) => setStatus("Could not load the sheet: " + err + ". Check that it is still published to the web.", true),
-    });
+    try {
+      const out = await api("data");
+      if (!out.ok) throw new Error(out.error || "Could not load the data.");
+      if (out.role && out.role !== s.role) { s.role = out.role; unlock(s); }
+      const d = toObjects(out.rows);
+      if (!d.rows.length) { setStatus("The sheet returned no rows.", true); return; }
+      readProfiles(out.profiles);
+      ingest(d.headers, d.rows);
+      renderProfiles();
+    } catch (err) {
+      if (document.body.classList.contains("locked")) return;
+      setStatus("Could not load the sheet: " + err.message, true);
+    }
   }
 
   function ingest(headers, rows) {
@@ -653,11 +719,10 @@
     $("#emPhPrev").innerHTML = cur.length ? cur.map((p) => imgTag(p, "")).join("") : `<span>No photo yet</span>`;
     $("#emFile").value = ""; $("#emFileInfo").textContent = "The photo is saved to Google Drive and linked in the photo_URL column.";
     $("#emKeep").closest("label").hidden = !cur.length;
-    $("#emPass").value = sessionStorage.getItem("atr_edit_pw") || "";
     $("#emMsg").textContent = ""; $("#emMsg").className = "small";
-    const setup = !CFG.editApiUrl;
+    const setup = !API;
     $("#emSetup").hidden = !setup;
-    $("#emSetup").innerHTML = setup ? "Saving is not switched on yet. Follow the one-time setup in README → <b>Editing records &amp; adding photos</b>, then put the web-app link in <code>config.js → editApiUrl</code>." : "";
+    $("#emSetup").innerHTML = setup ? "Saving is not switched on yet. Follow the one-time setup in README → <b>Editing records &amp; adding photos</b>, then put the web-app link in <code>config.js → apiUrl</code>." : "";
     $("#emSave").disabled = setup;
     $("#editModal").hidden = false;
     if (focusPhoto) $("#emFile").closest(".em-photo").scrollIntoView({ block: "center" });
@@ -682,16 +747,13 @@
     const lon = parseFloat(values[state.col.lon] ?? (emRec ? emRec.raw[state.col.lon] : ""));
     if ((values[state.col.lat] || values[state.col.lon]) && !(lat > 8 && lat < 38 && lon > 68 && lon < 98)) { msg.textContent = "Latitude/Longitude look wrong (expect about 16.x and 78.x)."; msg.className = "small err"; return; }
     if (!Object.keys(values).length && !emPhoto) { msg.textContent = "Nothing changed."; return; }
-    const pw = $("#emPass").value;
-    const body = { action: emRec ? "update" : "add", key: emRec ? emRec.raw[state.keyCol] : "", values, password: pw, keepOldPhotos: $("#emKeep").checked };
+    const body = { key: emRec ? emRec.raw[state.keyCol] : "", values, keepOldPhotos: $("#emKeep").checked };
     if (emPhoto) body.photo = { data: emPhoto.split(",")[1], mime: "image/jpeg" };
     $("#emSave").disabled = true; msg.className = "small"; msg.textContent = emPhoto ? "Uploading photo and saving…" : "Saving…";
     try {
-      const res = await fetch(CFG.editApiUrl, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify(body) });
-      const out = await res.json();
+      const out = await api(emRec ? "update" : "add", body);
       if (!out.ok) throw new Error(out.error || "Save failed");
-      sessionStorage.setItem("atr_edit_pw", pw);
-      // apply locally so the change shows at once (the published sheet link refreshes within a few minutes)
+      // apply locally so the change shows at once
       const saved = Object.assign({}, out.values || values);
       if (emRec) Object.assign(state.rawRows[emRec.i], saved);
       else state.rawRows.push(Object.assign(Object.fromEntries(state.headers.map((h) => [h, ""])), saved, { [state.keyCol]: out.key }));
@@ -757,19 +819,15 @@
     const u = sheet || conf;
     return u ? photoLinks(u)[0] : null;
   }
-  function loadProfiles() {
+  // Tiger_Profiles tab of the sheet (sent by the data service together with the records)
+  function readProfiles(aoa) {
     state.profileInfo = {};
-    if (!CFG.profileCsvUrl) return;
-    Papa.parse(CFG.profileCsvUrl + (CFG.profileCsvUrl.includes("?") ? "&" : "?") + "_=" + Date.now(), {
-      download: true, header: true, skipEmptyLines: "greedy", transformHeader: (h) => h.trim(),
-      complete: (res) => {
-        const H = res.meta.fields || [];
-        const c = { id: findColumn(H, ["Tiger_ID", "Tiger ID", "Tiger"]), photo: findColumn(H, ["Profile_Photo_URL", "Profile Photo", "Photo_URL", "Photo"]),
-                    name: findColumn(H, ["Name", "Tiger Name"]), remarks: findColumn(H, ["Remarks", "Notes"]) };
-        res.data.forEach((r) => { const id = String(r[c.id] || "").trim(); if (id) state.profileInfo[id] = { photo: String(r[c.photo] || "").trim(), name: c.name ? r[c.name] : "", remarks: c.remarks ? r[c.remarks] : "" }; });
-        renderProfiles();
-      },
-    });
+    const { headers: H, rows } = toObjects(aoa);
+    if (!rows.length) return;
+    const c = { id: findColumn(H, ["Tiger_ID", "Tiger ID", "Tiger"]), photo: findColumn(H, ["Profile_Photo_URL", "Profile Photo", "Photo_URL", "Photo"]),
+                name: findColumn(H, ["Name", "Tiger Name"]), remarks: findColumn(H, ["Remarks", "Notes"]) };
+    if (!c.id) return;
+    rows.forEach((r) => { const id = String(r[c.id] || "").trim(); if (id) state.profileInfo[id] = { photo: c.photo ? String(r[c.photo] || "").trim() : "", name: c.name ? r[c.name] : "", remarks: c.remarks ? r[c.remarks] : "" }; });
   }
   let pmTiger = null, pmData = null;
   function openPhotoModal(id) {
@@ -1074,7 +1132,9 @@
   document.addEventListener("DOMContentLoaded", () => {
     applyBranding();
     state.profileInfo = {};
-    wirePhotoModal(); wireBuilders(); wireEditor(); loadProfiles();
+    wirePhotoModal(); wireBuilders(); wireEditor();
+    $("#loginForm").addEventListener("submit", doLogin);
+    $("#logoutBtn").addEventListener("click", () => signOut("You have signed out."));
     initMaps();
     document.querySelectorAll(".menu[data-view]").forEach((t) => t.addEventListener("click", () => switchView(t.dataset.view)));
     document.querySelectorAll("[data-goto]").forEach((a) => a.addEventListener("click", (e) => { e.preventDefault(); switchView(a.dataset.goto); }));

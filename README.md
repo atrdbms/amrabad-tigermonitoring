@@ -1,7 +1,8 @@
 # Amrabad Tiger Reserve – Tiger Monitoring Management System
 
-A static website (no server, no database) that reads the published Google Sheet
-live every time the page opens, so new rows in the sheet show up automatically.
+A static website (no server, no database). Staff sign in with a username and password;
+the page then reads the Google Sheet live through a small Google Apps Script service, so new
+rows in the sheet show up automatically. Without signing in, no data is sent to the browser.
 
 ## Files
 - `index.html` – the page
@@ -30,7 +31,7 @@ live every time the page opens, so new rows in the sheet show up automatically.
 - Records tab: full sheet table, sortable; clicking a row zooms the map to it.
 
 ## Sheet requirements
-- Keep the sheet published: File → Share → Publish to web → the tab → CSV.
+- Keep the sheet **private** (not "Published to the web"). The site reads it through the sign-in service.
 - Latitude/Longitude can be decimal (16.3512) or degrees-minutes-seconds (16°17'30.2"N).
 - Photo column: Google Drive links (open?id=… or file/d/…/view) or any image URL. Several
   links in one cell can be separated by commas or spaces. Drive photos must be shared as
@@ -63,8 +64,7 @@ Each tiger card shows, in this order of priority:
 2. A photo from a **Tiger_Profiles** tab in the Google Sheet (shown to everyone):
    - Add a new tab named `Tiger_Profiles` with columns `Tiger_ID | Profile_Photo_URL | Name | Remarks`.
    - Put one row per tiger, e.g. `ATR M 19 | https://drive.google.com/file/d/…/view | | Resident male`.
-   - File → Share → Publish to web → choose the `Tiger_Profiles` tab → CSV → Publish, copy the link.
-   - Paste the link in `config.js` → `profileCsvUrl`.
+   - Nothing else to do: the sign-in service reads this tab together with the records.
 3. A photo listed in `config.js` → `profilePhotos`.
 4. Otherwise the latest record photo of that tiger.
 
@@ -91,26 +91,47 @@ The Abstract Reports page has three tabs, all following the current filters:
 - To show boundaries to **everyone**, upload the .kml files to the GitHub repository (e.g. a `kml`
   folder) and list them in `config.js` → `kmlLayers`, e.g. `{ name: "Beats", url: "kml/ATR_beats.kml" }`.
 
+## Sign-in and data protection
+The website shows only a sign-in screen until a staff member signs in. All records come from
+the Apps Script service (`apps-script/Code.gs`), which checks the username and password on
+Google's side before sending anything. The Google Sheet is **not** published to the web, so
+the data cannot be opened by anyone who just has the website link.
+
+**Accounts** are rows in a tab named **Users** in the Google Sheet:
+
+| Username | Password | Role | Active |
+|---|---|---|---|
+| admin | (long password) | edit | Yes |
+| dfo | (long password) | view | Yes |
+
+- *edit* can view, edit records and upload photos; *view* can only view and export.
+- To remove someone, set **Active** to `No` or delete the row. It takes effect on their next click.
+- A sign-in lasts 12 hours. "Keep me signed in on this computer" keeps it after the browser closes.
+- 5 wrong passwords lock that username for 15 minutes.
+- To sign everyone out at once (e.g. a password leaked): in Apps Script run `signOutEveryone`.
+- Share the Google Sheet itself only with the people who manage accounts, since it holds the passwords.
+
+**One-time setup (about 5 minutes, done by the sheet owner):**
+1. Go to **https://script.google.com**, open the *ATR Tiger Edit Service* project (or create a new
+   project with that name) and replace all of its code with `apps-script/Code.gs`. Click **Save** (💾).
+2. In the toolbar choose the function **setupUsersTab** and press **Run**. It creates the *Users* tab
+   with an `admin` account and prints the admin password in the *Execution log*. Add more staff rows there.
+3. **Deploy → Manage deployments → ✏ → Version: New version → Deploy**
+   (for a new project: **Deploy → New deployment → Web app**, *Execute as*: **Me**,
+   *Who has access*: **Anyone**, then **Authorize access** → *Advanced → Go to … (unsafe)* → **Allow**).
+4. The web-app link (ends with `/exec`) goes in `config.js` → `apiUrl` (already filled in).
+5. In the Google Sheet: **File → Share → Publish to web → Stop publishing**. Do this for every tab
+   that was published. This switches off the old public CSV link.
+
+What stays public: the page design and code (this repository is public), and the boundary KML files
+in the `kml` folder. Photos uploaded through the site are shared as "anyone with the link"; their links
+are only visible after sign-in.
+
 ## Editing records & adding photos
-Staff can edit any record, add a new record, or upload a photo straight from the website
+Staff with the *edit* role can edit any record, add a new record, or upload a photo straight from the website
 (✏ button in the Records table, **✏ Edit details / 📷 Add photo** in a map popup, **➕ Add new record**
 on the Records page). Changes are written into the Google Sheet and photos are saved in the Drive
 folder *Tiger monitoring database_Images*, with the link written into `photo_URL`.
+Accounts with the *view* role do not see the edit buttons, and the service refuses their edits.
 
-**One-time setup (about 5 minutes, done by the sheet owner):**
-1. Go to **https://script.google.com → New project** (a separate project, so any script already
-   attached to the sheet is not touched). Name it *ATR Tiger Edit Service*.
-2. Delete the empty `myFunction` shown there and paste the whole of `apps-script/Code.gs` from this repository.
-3. On the line `const EDIT_PASSWORD = 'change-this-password';` put your own password. Share it only with staff who may edit.
-4. Click **Save** (💾), then **Deploy → New deployment** → gear icon → **Web app**:
-   - *Execute as*: **Me**  · *Who has access*: **Anyone** → **Deploy**.
-   - Click **Authorize access**, choose your Google account, *Advanced → Go to … (unsafe)* → **Allow**
-     (this is your own script asking to edit your sheet and save photos to your Drive).
-5. Copy the **Web app URL** (ends with `/exec`) and paste it into `config.js` → `editApiUrl: "…"`.
-   Commit `config.js` to GitHub.
-
-Notes
-- The website shows a saved change immediately. The public CSV link that the site reads is refreshed
-  by Google every few minutes, so other users see the change after a short delay (press ↻ Sync).
-- Every edit needs the edit password; without it nothing is saved.
-- If you change `Code.gs` later: **Deploy → Manage deployments → ✏ → Version: New version → Deploy** (the URL stays the same).
+If you change `Code.gs` later: **Deploy → Manage deployments → ✏ → Version: New version → Deploy** (the URL stays the same).
