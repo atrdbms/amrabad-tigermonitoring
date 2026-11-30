@@ -488,7 +488,7 @@
   function parseCoordsText(t) {
     return (t || "").trim().split(/\s+/).map((x) => x.split(",").map(Number)).filter((a) => a.length >= 2 && isFinite(a[0]) && isFinite(a[1])).map((a) => [a[1], a[0]]);
   }
-  function kmlToLayer(text, color) {
+  function kmlToLayer(text, color, o = {}) {
     const doc = new DOMParser().parseFromString(text, "text/xml");
     if (doc.getElementsByTagName("parsererror").length) throw new Error("This file is not valid KML.");
     const styles = {};
@@ -507,15 +507,16 @@
       const descEl = pm.querySelector("description");
       const data = [...pm.querySelectorAll("ExtendedData Data, ExtendedData SimpleData")].map((d) => [d.getAttribute("name"), (d.querySelector("value") || d).textContent.trim()]).filter((x) => x[1]);
       const su = (pm.querySelector("styleUrl") || {}).textContent; const st = (su && styles[su.trim()]) || {};
-      const lineCol = st.line || color, fillCol = st.poly || color;
+      const lineCol = (o.color ? null : st.line) || color, fillCol = (o.color ? null : st.poly) || color;
       const popup = `<div class="popup"><div class="pop-h" style="--c:${lineCol}">${esc(name || "Feature")}</div>` +
         (data.length ? `<table>${data.map(([k, v]) => `<tr><th>${esc(k)}</th><td>${esc(v)}</td></tr>`).join("")}</table>` : "") +
         (descEl && !data.length ? `<div class="kdesc">${esc(descEl.textContent.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim()).slice(0, 600)}</div>` : "") + `</div>`;
-      const add = (ly) => { ly.bindPopup(popup, { maxWidth: 340 }); if (name) ly.bindTooltip(esc(name), { sticky: true }); fg.addLayer(ly); count++; };
+      const add = (ly) => { if (o.lookup) { ly.kName = name; ly.kData = data; } else { ly.bindPopup(popup, { maxWidth: 340 }); if (name) ly.bindTooltip(esc(name), { sticky: true }); } fg.addLayer(ly); count++; };
       [...pm.getElementsByTagName("Polygon")].forEach((pg) => {
         const outer = parseCoordsText((pg.querySelector("outerBoundaryIs coordinates") || {}).textContent);
         const inner = [...pg.querySelectorAll("innerBoundaryIs coordinates")].map((c) => parseCoordsText(c.textContent));
-        if (outer.length > 2) add(L.polygon([outer, ...inner], { color: lineCol, weight: 2.5, fillColor: fillCol, fillOpacity: 0.08 }));
+        if (outer.length > 2) add(L.polygon([outer, ...inner], o.lookup ? { color: lineCol, weight: o.weight || 2, opacity: 0.95, dashArray: o.dash || null, fill: false, interactive: false }
+          : { color: lineCol, weight: 2.5, fillColor: fillCol, fillOpacity: 0.08 }));
       });
       [...pm.getElementsByTagName("LineString")].forEach((ls) => {
         const c = parseCoordsText((ls.querySelector("coordinates") || {}).textContent);
@@ -540,10 +541,12 @@
     return file.text();
   }
   function addKml(name, text, opts = {}) {
-    const color = KML_COLORS[kmlLayers.length % KML_COLORS.length];
-    const { layer, count } = kmlToLayer(text, color);
-    const item = { id: "k" + Date.now() + Math.random().toString(36).slice(2, 6), name, layer, color, count, on: true, fixed: !!opts.fixed };
-    layer.addTo(map); kmlLayers.push(item);
+    const color = opts.color || KML_COLORS[kmlLayers.length % KML_COLORS.length];
+    const { layer, count } = kmlToLayer(text, color, opts);
+    const on = opts.on !== false;
+    const item = { id: "k" + Date.now() + Math.random().toString(36).slice(2, 6), name, layer, color, count, on, fixed: !!opts.fixed, lookup: !!opts.lookup };
+    if (on) layer.addTo(map);
+    kmlLayers.push(item);
     if (!opts.noZoom) map.fitBounds(layer.getBounds(), { maxZoom: 15 });
     if (!opts.fixed && !opts.restored) { try { const saved = JSON.parse(localStorage.getItem("atr_kml") || "[]"); saved.push({ name, text }); localStorage.setItem("atr_kml", JSON.stringify(saved)); } catch (e) { /* too large to remember */ } }
     renderKmlList();
@@ -553,6 +556,21 @@
         <label><input type="checkbox" data-kon="${k.id}" ${k.on ? "checked" : ""}><i class="lg" style="background:${k.color}"></i><span title="${esc(k.name)}">${esc(k.name)}</span></label>
         <small>${k.count}</small><button data-kzoom="${k.id}" title="Zoom to layer">⌖</button>${k.fixed ? "" : `<button data-kdel="${k.id}" title="Remove layer">✕</button>`}</div>`).join("")
       : `<div class="muted small">No boundary layers yet.</div>`;
+  }
+  // keep the shipped layers stacked coarse-on-top (Range over Section over Beat over Compartment)
+  function stackKml() { kmlLayers.filter((k) => k.lookup && k.on).reverse().forEach((k) => k.layer.bringToFront()); }
+  function inRing(ll, ring) {
+    let c = false; const x = ll.lng, y = ll.lat;
+    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+      const xi = ring[i].lng, yi = ring[i].lat, xj = ring[j].lng, yj = ring[j].lat;
+      if (((yi > y) !== (yj > y)) && (x < (xj - xi) * (y - yi) / (yj - yi) + xi)) c = !c;
+    }
+    return c;
+  }
+  function inPoly(ll, lls) { // Leaflet polygon latlngs: [outer, ...holes] or [[outer, ...holes], ...]
+    if (!lls.length) return false;
+    if (Array.isArray(lls[0][0])) return lls.some((p) => inPoly(ll, p));
+    return inRing(ll, lls[0]) && !lls.slice(1).some((h) => inRing(ll, h));
   }
   function initKml() {
     const Ctl = L.Control.extend({ onAdd() {
@@ -574,6 +592,7 @@
     $("#kmlList").addEventListener("change", (e) => {
       const k = kmlLayers.find((x) => x.id === e.target.dataset.kon); if (!k) return;
       k.on = e.target.checked; k.on ? k.layer.addTo(map) : map.removeLayer(k.layer);
+      stackKml();
     });
     $("#kmlList").addEventListener("click", (e) => {
       const z = kmlLayers.find((x) => x.id === e.target.dataset.kzoom);
@@ -586,8 +605,27 @@
       }
     });
     // layers shipped with the site (config.js → kmlLayers), then ones uploaded earlier in this browser
-    (CFG.kmlLayers || []).forEach((k) => fetch(k.url).then((r) => (r.ok ? r.text() : Promise.reject(r.status)))
-      .then((t) => addKml(k.name, t, { fixed: true, noZoom: true })).catch(() => { $("#kmlMsg").textContent = `Could not load ${k.url}`; }));
+    // (fetched together, then added in the listed order so the legend order is stable)
+    Promise.all((CFG.kmlLayers || []).map((k) => fetch(k.url).then((r) => (r.ok ? r.text() : Promise.reject(r.status)))
+      .catch(() => { $("#kmlMsg").textContent = `Could not load ${k.url}`; return null; })))
+      .then((texts) => {
+        texts.forEach((t, i) => { const k = CFG.kmlLayers[i]; if (!t) return;
+          try { addKml(k.name, t, { fixed: true, noZoom: true, lookup: true, color: k.color, weight: k.weight, dash: k.dash, on: k.on }); }
+          catch (err) { $("#kmlMsg").textContent = `${k.name}: ${err.message}`; } });
+        stackKml();
+      });
+    // click anywhere on the map: show which Range / Section / Beat / Compartment the spot falls in
+    map.on("click", (e) => {
+      const hits = kmlLayers.filter((k) => k.lookup && k.on).map((k) => {
+        let f = null; k.layer.eachLayer((ly) => { if (!f && ly.getBounds().contains(e.latlng) && inPoly(e.latlng, ly.getLatLngs())) f = ly; });
+        return f && { k, f };
+      }).filter(Boolean);
+      if (!hits.length) return;
+      const html = `<div class="popup"><div class="pop-h" style="--c:#ff9100">Location details</div><table>` +
+        hits.map(({ k, f }) => `<tr><th><i class="lg" style="background:${k.color}"></i> ${esc(k.name)}</th><td>${esc(f.kName)}</td></tr>`).join("") +
+        `</table><div class="coords">${e.latlng.lat.toFixed(5)}° N, ${e.latlng.lng.toFixed(5)}° E</div></div>`;
+      L.popup({ maxWidth: 340 }).setLatLng(e.latlng).setContent(html).openOn(map);
+    });
     try { JSON.parse(localStorage.getItem("atr_kml") || "[]").forEach((k) => addKml(k.name, k.text, { restored: true, noZoom: true })); } catch (e) { /* ignore */ }
   }
 

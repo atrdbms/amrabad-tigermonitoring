@@ -83,6 +83,11 @@ The Abstract Reports page has three tabs, all following the current filters:
 - **Boundary layers (KML)** (top-left): *Upload KML / KMZ* adds reserve, range, beat or compartment
   boundaries over the satellite image. Each layer can be switched on/off, zoomed to (⌖) or removed (✕).
   Click a boundary to see its name and attributes. Uploaded layers are remembered in that browser.
+- **Built-in ATR boundaries**: Range (red), Section (yellow), Beat (cyan) and Compartment (white dashed,
+  off by default) are loaded from the `kml` folder and listed in `config.js` → `kmlLayers`. Tick/untick them
+  in the Boundary layers box. **Click anywhere on the map** to see which Range, Section, Beat and Compartment
+  that spot falls in (only ticked layers are checked). The files are simplified copies (~4 m accuracy) of the
+  original department KMLs so the page stays fast.
 - To show boundaries to **everyone**, upload the .kml files to the GitHub repository (e.g. a `kml`
   folder) and list them in `config.js` → `kmlLayers`, e.g. `{ name: "Beats", url: "kml/ATR_beats.kml" }`.
 
