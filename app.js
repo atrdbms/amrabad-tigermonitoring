@@ -610,7 +610,8 @@
       .catch(() => { $("#kmlMsg").textContent = `Could not load ${k.url}`; return null; })))
       .then((texts) => {
         texts.forEach((t, i) => { const k = CFG.kmlLayers[i]; if (!t) return;
-          try { addKml(k.name, t, { fixed: true, noZoom: true, lookup: true, color: k.color, weight: k.weight, dash: k.dash, on: k.on }); }
+          try { addKml(k.name, t, { fixed: true, noZoom: true, lookup: true, color: k.color, weight: k.weight, dash: k.dash, on: k.on });
+            if (k.dashboard && mini) kmlToLayer(t, k.color, { lookup: true, color: k.color, weight: k.weight, dash: k.dash }).layer.addTo(mini); }
           catch (err) { $("#kmlMsg").textContent = `${k.name}: ${err.message}`; } });
         stackKml();
       });

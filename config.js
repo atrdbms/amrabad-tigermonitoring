@@ -35,11 +35,12 @@ window.ATR_CONFIG = {
   //   { name: "ATR boundary", url: "kml/ATR_boundary.kml" },
   //   { name: "Beats", url: "kml/ATR_beats.kml" },
   // Anyone can also upload a KML/KMZ on the GIS Map page (kept in their browser only).
-  // color = line colour, weight = line width, on: false = hidden until ticked on the map.
+  // color = line colour, weight = line width, on: false = hidden until ticked on the map,
+  // dashboard: true = also drawn on the Dashboard's location overview map.
   // Clicking anywhere on the map shows the Range / Section / Beat / Compartment of that spot.
   kmlLayers: [
-    { name: "Range boundary",       url: "kml/ATR_ranges.kml",       color: "#ff1744", weight: 3.5 },
-    { name: "Section boundary",     url: "kml/ATR_sections.kml",     color: "#ffea00", weight: 2.2 },
+    { name: "Range boundary",       url: "kml/ATR_ranges.kml",       color: "#ff1744", weight: 3.5, dashboard: true },
+    { name: "Section boundary",     url: "kml/ATR_sections.kml",     color: "#ffea00", weight: 2.2, dashboard: true },
     { name: "Beat boundary",        url: "kml/ATR_beats.kml",        color: "#00e5ff", weight: 1.4 },
     { name: "Compartment boundary", url: "kml/ATR_compartments.kml", color: "#ffffff", weight: 0.8, dash: "3 3", on: false },
   ],
