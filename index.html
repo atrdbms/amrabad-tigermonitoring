@@ -8,9 +8,23 @@
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css">
 <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.Default.css">
-<link rel="stylesheet" href="style.css?v=20261130">
+<link rel="stylesheet" href="style.css?v=20261201">
 </head>
-<body>
+<body class="locked">
+
+<!-- Sign-in screen: nothing is loaded from the database until a staff member signs in -->
+<div id="loginScreen" class="login-screen">
+  <form id="loginForm" class="login-box" autocomplete="on">
+    <div class="login-t-small">Amrabad Tiger Reserve · Telangana Forest Department</div>
+    <h2>Tiger Monitoring Management System</h2>
+    <p class="muted small">Restricted to authorised staff. Please sign in.</p>
+    <label>Username <input id="loginUser" name="username" autocomplete="username" required></label>
+    <label>Password <input id="loginPass" name="password" type="password" autocomplete="current-password" required></label>
+    <label class="chk"><input type="checkbox" id="loginRemember"> Keep me signed in on this computer</label>
+    <button type="submit" class="btn primary" id="loginBtn">🔒 Sign in</button>
+    <div id="loginMsg" class="small"></div>
+  </form>
+</div>
 
 <!-- Government strip -->
 <div class="gov-strip">
@@ -39,6 +53,7 @@
   <div class="menu-right">
     <span class="sync" id="status">Connecting to database…</span>
     <button class="menu sync-btn" id="refreshBtn" title="Reload data from Google Sheet">↻ Sync</button>
+    <button class="menu sync-btn" id="logoutBtn" title="Sign out"><span id="whoami"></span> · Sign out</button>
   </div>
 </nav>
 
@@ -209,7 +224,6 @@
         </div>
       </div>
       <div class="em-foot">
-        <label>Edit password <input type="password" id="emPass" required></label>
         <span id="emMsg" class="small"></span>
         <button type="submit" class="btn primary" id="emSave">💾 Save to sheet</button>
       </div>
@@ -231,7 +245,7 @@
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
-<script src="config.js?v=20261130"></script>
-<script src="app.js?v=20261130"></script>
+<script src="config.js?v=20261201"></script>
+<script src="app.js?v=20261201"></script>
 </body>
 </html>

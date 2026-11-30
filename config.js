@@ -14,16 +14,16 @@ window.ATR_CONFIG = {
     logoRight: "",
   },
 
-  // Published Google Sheet (File > Share > Publish to web > CSV).
-  // The site reads it live, so new rows appear on the next page load.
-  csvUrl:
-    "https://docs.google.com/spreadsheets/d/e/2PACX-1vT4Y2iDgvgsrobVrerQauLCtB8dnXQpp4UYIU9d1dVEQhlxblrsDlzfnvCDbCis93Q_4szeDFPZY3B1/pub?gid=650403308&single=true&output=csv",
+  // Data + sign-in service (Google Apps Script web app, code in apps-script/Code.gs).
+  // The site loads every record through this link, and only after a staff member signs in.
+  // The Google Sheet itself must stay private (NOT "Published to the web").
+  // Staff accounts are kept in the "Users" tab of the sheet. See README → "Sign-in and data protection".
+  apiUrl: "https://script.google.com/macros/s/AKfycbzYqhLVslrvbQeZxoeexx6s4z5nlAl1-GRJBX4sNqF1_ui_bUp1lMW97CbsQCwTS-r1/exec",
 
   // Tiger profile photos (optional). Easiest: add a tab named "Tiger_Profiles" to the
-  // sheet with columns  Tiger_ID | Profile_Photo_URL | Name | Remarks , publish that tab
-  // to the web as CSV, and paste its link here. Leave "" if not used.
-  profileCsvUrl: "",
-  // Or list them here directly:  "ATR M 19": "https://drive.google.com/file/d/…/view",
+  // sheet with columns  Tiger_ID | Profile_Photo_URL | Name | Remarks ; it is read
+  // automatically through the service above. Or list them here directly:
+  //   "ATR M 19": "https://drive.google.com/file/d/…/view",
   profilePhotos: {
   },
 
@@ -44,10 +44,6 @@ window.ATR_CONFIG = {
     { name: "Beat boundary",        url: "kml/ATR_beats.kml",        color: "#00e5ff", weight: 1.4 },
     { name: "Compartment boundary", url: "kml/ATR_compartments.kml", color: "#ffffff", weight: 0.8, dash: "3 3", on: false },
   ],
-
-  // Editing from the website (optional). Paste the Apps Script web-app URL here after the
-  // one-time setup in README → "Editing records & adding photos". Leave "" to switch editing off.
-  editApiUrl: "https://script.google.com/macros/s/AKfycbzYqhLVslrvbQeZxoeexx6s4z5nlAl1-GRJBX4sNqF1_ui_bUp1lMW97CbsQCwTS-r1/exec",
 
   // Map starts here before the records are plotted (Amrabad TR, Telangana).
   mapCenter: [16.35, 78.85],
