@@ -365,3 +365,20 @@ body.locked .login-screen { display: flex; position: fixed; inset: 0; z-index: 5
 .login-box .btn { justify-content: center; padding: 10px; }
 #loginMsg.err { color: var(--warn); font-weight: 600; }
 body.role-view [data-edit], body.role-view #addRecBtn { display: none !important; }
+
+/* ---------- map panels: compact on phones ---------- */
+.m-only { display: none; }
+@media (max-width: 700px) {
+  .d-only { display: none; }
+  .m-only { display: inline; }
+  .map-toggle { padding: 0; width: auto !important; max-width: calc(100vw - 80px); }
+  .map-toggle .mt-head { margin: 0; padding: 7px 10px; font-size: 13px; cursor: pointer; white-space: nowrap; }
+  .map-toggle .mt-head::after { content: " ▾"; color: var(--muted); }
+  .map-toggle.mopen .mt-head::after { content: " ▴"; }
+  .map-toggle .mt-body { display: none; padding: 0 10px 8px; }
+  .map-toggle.mopen .mt-body { display: block; }
+  .map-toggle.mopen { width: 250px !important; }
+  .map-legend { width: auto; max-width: calc(100% - 24px); right: 8px; bottom: 24px; }
+  .map-legend:not(.collapsed) { width: 250px; max-height: 60%; }
+  .map-legend.collapsed .lg-title small { display: none; }
+}

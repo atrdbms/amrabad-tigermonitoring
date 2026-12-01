@@ -438,7 +438,7 @@
     pathLayer = L.layerGroup().addTo(map);
     const Ctl = L.Control.extend({ onAdd() {
       const d = L.DomUtil.create("div", "leaflet-bar map-toggle");
-      d.innerHTML = `<b>Map options</b><label><input type="checkbox" id="pathToggle"> Movement lines per tiger</label><label><input type="checkbox" id="clusterToggle" checked> Group nearby points</label>`;
+      d.innerHTML = `<b class="mt-head" data-mpanel="1"><span class="d-only">Map options</span><span class="m-only">⚙ Map options</span></b><div class="mt-body"><label><input type="checkbox" id="pathToggle"> Movement lines per tiger</label><label><input type="checkbox" id="clusterToggle" checked> Group nearby points</label></div>`;
       L.DomEvent.disableClickPropagation(d); return d;
     } });
     map.addControl(new Ctl({ position: "topleft" }));
@@ -455,16 +455,31 @@
       const all = uniq(state.filtered.filter((r) => r.hasCoord).map((r) => r.tigerId));
       if (a === "all") state.hiddenTigers.clear();
       if (a === "none") all.forEach((t) => state.hiddenTigers.add(t));
-      if (a === "toggle") $("#mapNote").classList.toggle("collapsed");
+      if (a === "toggle") { const c = $("#mapNote").classList.toggle("collapsed"); if (!c && isPhone()) closeMapPanels(); }
       renderMaps(false);
     });
     L.DomEvent.disableClickPropagation($("#mapNote")); L.DomEvent.disableScrollPropagation($("#mapNote"));
     initKml();
+    map.on("click", () => { if (isPhone()) closeMapPanels(); });
+    // phones: panels start closed as small buttons; only one opens at a time
+    if (isPhone()) $("#mapNote").classList.add("collapsed");
+    $("#map").addEventListener("click", (e) => {
+      const h = e.target.closest("[data-mpanel]"); if (!h) return;
+      const p = h.parentElement, open = !p.classList.contains("mopen");
+      closeMapPanels();
+      if (open) {
+        p.classList.add("mopen");
+        if (isPhone()) { $("#mapNote").classList.add("collapsed"); const b = $("#mapNote .lg-col"); if (b) b.textContent = "▲"; }
+      }
+    });
 
     mini = L.map("miniMap", { zoomControl: true, attributionControl: true, scrollWheelZoom: false }).setView(CFG.mapCenter, CFG.mapZoom);
     baseLayers()["Google Satellite (labels)"].addTo(mini);
     miniLayer = L.layerGroup().addTo(mini);
   }
+
+  function isPhone() { return window.matchMedia("(max-width: 700px)").matches; }
+  function closeMapPanels() { document.querySelectorAll("#map .mopen").forEach((x) => x.classList.remove("mopen")); }
 
   // ---------- full-screen map ----------
   function setMapFull(on) {
@@ -641,9 +656,9 @@
   function initKml() {
     const Ctl = L.Control.extend({ onAdd() {
       const d = L.DomUtil.create("div", "leaflet-bar map-toggle kml-ctl");
-      d.innerHTML = `<b>Boundary layers (KML)</b>
-        <label class="btn sm kml-up">📂 Upload KML / KMZ<input type="file" id="kmlFile" accept=".kml,.kmz" multiple hidden></label>
-        <div id="kmlList"></div><div id="kmlMsg" class="small"></div>`;
+      d.innerHTML = `<b class="mt-head" data-mpanel="1"><span class="d-only">Boundary layers (KML)</span><span class="m-only">🗺 Boundaries</span></b>
+        <div class="mt-body"><label class="btn sm kml-up">📂 Upload KML / KMZ<input type="file" id="kmlFile" accept=".kml,.kmz" multiple hidden></label>
+        <div id="kmlList"></div><div id="kmlMsg" class="small"></div></div>`;
       L.DomEvent.disableClickPropagation(d); L.DomEvent.disableScrollPropagation(d); return d;
     } });
     map.addControl(new Ctl({ position: "topleft" }));
