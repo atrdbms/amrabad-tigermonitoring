@@ -8,7 +8,7 @@
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css">
 <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.Default.css">
-<link rel="stylesheet" href="style.css?v=20261201m">
+<link rel="stylesheet" href="style.css?v=20261210a">
 </head>
 <body class="locked">
 
@@ -50,6 +50,7 @@
   <button class="menu" data-view="profiles"><i>🐅</i>Tiger Profiles</button>
   <button class="menu" data-view="report"><i>📋</i>Abstract Reports</button>
   <button class="menu" data-view="records"><i>☰</i>Records</button>
+  <button class="menu edit-only" data-view="upload"><i>📂</i>Upload Photos</button>
   <div class="menu-right">
     <span class="sync" id="status">Connecting to database…</span>
     <button class="menu sync-btn" id="refreshBtn" title="Reload data from Google Sheet">↻ Sync</button>
@@ -185,6 +186,43 @@
       <div class="card flush"><div class="table-wrap" id="recordsTable"></div></div>
     </section>
 
+    <section class="view" id="view-upload">
+      <div class="page-head"><h2>Upload camera trap photos</h2></div>
+      <div class="card">
+        <div class="card-h">Step 1 · Choose the photos</div>
+        <div class="up-body">
+          <div class="toolbar wrap">
+            <label class="btn primary up-pick">📂 Choose a folder<input type="file" id="upFolder" webkitdirectory directory multiple hidden></label>
+            <label class="btn up-pick">🖼 Or choose some photos<input type="file" id="upFiles" accept=".jpg,.jpeg,image/jpeg" multiple hidden></label>
+            <span id="upPickMsg" class="muted small"></span>
+          </div>
+          <p class="muted small">The date and the GPS location are read from inside each photo. Division, Range, Section, Beat, Block and Compartment are filled from the boundary maps. <b>Nothing is saved until you press Save in Step 3.</b></p>
+        </div>
+      </div>
+      <div class="card" id="upStep2" hidden>
+        <div class="card-h">Step 2 · Check the details <span id="upSummary" class="up-sum"></span></div>
+        <div class="up-body">
+          <div class="up-fill">
+            <div><b>Photos with no GPS</b> (for example one camera trap station)
+              <div class="toolbar wrap"><input id="upLat" placeholder="Latitude e.g. 16.26149" inputmode="decimal"><input id="upLon" placeholder="Longitude e.g. 78.62613" inputmode="decimal"><button class="btn sm" id="upGpsBtn">Use for photos with no GPS</button></div></div>
+            <div><b>Fill for all ticked photos</b> (leave a box empty to keep what is there)
+              <div class="toolbar wrap"><input id="upAllEvid" placeholder="Tiger_evid e.g. CT_image"><input id="upAllTiger" placeholder="Tiger_ID e.g. ATR M 19" list="upTigerList"><input id="upAllLoc" placeholder="Location"><input id="upAllRem" placeholder="Remarks"><button class="btn sm" id="upFillBtn">Fill</button></div></div>
+          </div>
+          <div class="table-wrap up-table" id="upTable"></div>
+          <datalist id="upTigerList"></datalist>
+          <div id="upSkipped" class="small muted"></div>
+        </div>
+      </div>
+      <div class="card" id="upStep3" hidden>
+        <div class="card-h">Step 3 · Save to Google Sheet and Drive</div>
+        <div class="up-body">
+          <div class="toolbar wrap"><button class="btn primary" id="upSaveBtn">💾 Save</button><button class="btn" id="upStopBtn" hidden>■ Stop</button><span id="upMsg" class="small"></span></div>
+          <div class="up-bar" hidden><i id="upBar"></i></div>
+          <p class="muted small">Each photo is saved to the Google Drive folder and gets its own new row in the sheet. Sl_No numbers follow the photo dates (oldest first), after the last number already in the sheet. Keep this page open until it says finished.</p>
+        </div>
+      </div>
+    </section>
+
     <footer class="foot no-print">
       © <span id="yr"></span> Amrabad Tiger Reserve, Telangana Forest Department · Data source: ATR Tiger Monitoring sheet (live)
     </footer>
@@ -245,7 +283,7 @@
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
-<script src="config.js?v=20261201b"></script>
-<script src="app.js?v=20261201m"></script>
+<script src="config.js?v=20261210a"></script>
+<script src="app.js?v=20261210a"></script>
 </body>
 </html>
