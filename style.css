@@ -169,6 +169,7 @@ th.sortable { cursor: pointer; }
 .signs div { border-top: 1px solid #999; padding-top: 4px; min-width: 220px; text-align: center; }
 .signs small { font-weight: 400; color: var(--muted); }
 
+.foot a { color: var(--g700); font-weight: 600; }
 .foot { margin-top: 18px; padding: 12px 0 4px; border-top: 1px solid var(--line); font-size: 12px; color: var(--muted); text-align: center; }
 
 .lightbox { position: fixed; inset: 0; background: #000d; z-index: 3000; display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 10px; }
