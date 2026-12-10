@@ -382,3 +382,33 @@ body.role-view [data-edit], body.role-view #addRecBtn { display: none !important
   .map-legend:not(.collapsed) { width: 250px; max-height: 60%; }
   .map-legend.collapsed .lg-title small { display: none; }
 }
+
+/* ---------- bulk photo upload ---------- */
+body.role-view .edit-only { display: none !important; }
+.up-body { padding: 12px 14px; }
+.toolbar.wrap { flex-wrap: wrap; }
+.up-pick { cursor: pointer; }
+.up-sum { font-weight: 600; font-size: 12.5px; color: var(--muted); }
+.up-fill { display: grid; grid-template-columns: 1fr 1.6fr; gap: 12px; margin-bottom: 12px; font-size: 12.5px; }
+.up-fill > div { background: #fbfcfa; border: 1px dashed #b9c7b2; border-radius: 8px; padding: 8px 10px; }
+.up-fill .toolbar { margin-top: 6px; }
+.up-fill input { padding: 6px 8px; border: 1px solid #c8d1c2; border-radius: 6px; font: inherit; width: 150px; }
+.up-table { max-height: 62vh; overflow: auto; }
+.up-table table { font-size: 12px; }
+.up-table th { position: sticky; top: 0; z-index: 1; }
+.up-table td { padding: 4px 5px !important; vertical-align: middle !important; }
+.up-table input[type=text] { width: 100%; min-width: 70px; padding: 4px 5px; border: 1px solid #d3dbce; border-radius: 4px; font: inherit; background: #fff; }
+.up-table input.w-s { min-width: 52px; } .up-table input.w-m { min-width: 92px; } .up-table input.w-l { min-width: 130px; }
+.up-table input.bad { border-color: var(--warn); background: #fff1f0; }
+.up-table .uth { width: 64px; height: 48px; object-fit: cover; border-radius: 4px; background: #dfe6da; display: block; cursor: zoom-in; }
+.up-table .fname { max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; }
+.up-table tr.done { background: #e8f5e3 !important; }
+.up-table tr.done input { background: transparent; border-color: transparent; }
+.up-table tr.off td:not(:first-child):not(:last-child) { opacity: .55; }
+.up-st { font-size: 11.5px; white-space: nowrap; }
+.up-st.ok { color: var(--g600); font-weight: 700; } .up-st.warn { color: #a15c00; } .up-st.err { color: var(--warn); font-weight: 600; }
+.up-bar { height: 10px; background: #e3e9df; border-radius: 6px; overflow: hidden; margin: 10px 0 4px; }
+.up-bar i { display: block; height: 100%; width: 0; background: var(--g600); transition: width .3s; }
+#upMsg.err { color: var(--warn); font-weight: 600; } #upMsg.ok { color: var(--g600); font-weight: 700; }
+@media (max-width: 800px) { .up-fill { grid-template-columns: 1fr; } }
+body.on-upload #filterBar { display: none; }

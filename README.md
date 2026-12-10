@@ -17,6 +17,7 @@ rows in the sheet show up automatically. Without signing in, no data is sent to 
 - **Tiger Profiles** – one card per tiger: latest photo, records, first/last seen, ranges, beats.
 - **Reports** – printable report on letterhead with both logos and signature lines.
 - **Records** – the full sheet as a sortable table.
+- **Upload Photos** – pick a folder of camera trap photos; date, GPS and Range/Beat/Compartment are filled in automatically (edit accounts only).
 
 ## Features
 - Filter panel (M-STrIPES style): choose values, then press **Apply Filter**. Cascading filters: Year, Month, Tiger ID, Division, Range, Section, Beat, Block, Compt. No,
@@ -135,3 +136,21 @@ folder *Tiger monitoring database_Images*, with the link written into `photo_URL
 Accounts with the *view* role do not see the edit buttons, and the service refuses their edits.
 
 If you change `Code.gs` later: **Deploy → Manage deployments → ✏ → Version: New version → Deploy** (the URL stays the same).
+
+## Uploading a folder of camera trap photos
+
+Menu **📂 Upload Photos** (only for accounts with role `edit`).
+
+1. Press **Choose a folder** and pick the folder of tiger photos (JPG). Sub-folders are included.
+2. The site reads the **date** and **GPS latitude/longitude** stored inside each photo, and finds
+   **Division, Range, Section, Beat, Block and Compt_No** from the boundary maps in `kml/`
+   (the Compartment map first, then Beat, Section and Range). Tiger_evid is filled as `CT_image`.
+3. Check the table. Any box can be changed. Photos with no GPS (many camera traps do not save it)
+   can be given the station's latitude/longitude with **Use for photos with no GPS**.
+   Type Tiger_ID, Location or Remarks per photo, or for all ticked photos with **Fill**.
+   Photos that are missing a date or location, or that match an existing record's date and place,
+   are left unticked.
+4. Press **Save**. Each photo goes to the Drive folder *Tiger monitoring database_Images* and gets a
+   new row in the sheet. Sl_No continues after the last number, oldest photo first.
+
+This uses the same Apps Script "add" action as **Add new record**, so no Apps Script change is needed.
