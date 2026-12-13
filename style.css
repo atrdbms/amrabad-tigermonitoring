@@ -180,7 +180,7 @@ th.sortable { cursor: pointer; }
 @media (max-width: 1200px) { .kpis { grid-template-columns: repeat(3, 1fr); } }
 @media (max-width: 900px) {
   .masthead h1 { font-size: 20px; } .logo { width: 52px; height: 52px; } .t-sub { display: none; }
-  .menubar { overflow-x: auto; } .sync { display: none; }
+  .menubar { flex-wrap: wrap; padding: 0 6px; } .menu { padding: 9px 10px 7px; font-size: 13px; } .sync { display: none; }
   .layout { flex-direction: column; }
   .filter-panel { width: 100%; position: static; max-height: none; }
   .grid2 { grid-template-columns: 1fr; }
