@@ -104,7 +104,12 @@
   const API = CFG.apiUrl || CFG.editApiUrl;
   const TOKEN_KEY = "atr_session";
   const session = () => { try { return JSON.parse(sessionStorage.getItem(TOKEN_KEY) || localStorage.getItem(TOKEN_KEY) || "null"); } catch (e) { return null; } };
+  // ATR-DBMS Android app: always keep the sign-in on the phone. The page itself only opens after the
+  // ATR-DBMS fingerprint/password unlock (atr-guard.js), so after the first username/password sign-in
+  // the fingerprint opens Tiger Monitoring directly until the sign-in expires (SESSION_HOURS in Apps Script).
+  const IN_APP = !!window.ATRApp;
   function setSession(s, remember) {
+    if (IN_APP) remember = true;
     sessionStorage.removeItem(TOKEN_KEY); localStorage.removeItem(TOKEN_KEY);
     if (s) (remember ? localStorage : sessionStorage).setItem(TOKEN_KEY, JSON.stringify(s));
   }
@@ -1473,6 +1478,7 @@
     state.profileInfo = {};
     wirePhotoModal(); wireBuilders(); wireEditor(); wireUpload();
     $("#loginForm").addEventListener("submit", doLogin);
+    if (IN_APP) { $("#loginRemember").checked = true; $("#loginRemember").closest("label").hidden = true; }
     $("#logoutBtn").addEventListener("click", () => signOut("You have signed out."));
     initMaps();
     document.querySelectorAll(".menu[data-view]").forEach((t) => t.addEventListener("click", () => switchView(t.dataset.view)));
