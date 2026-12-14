@@ -1316,12 +1316,13 @@
       <td><input type="checkbox" data-sel ${r.sel ? "checked" : ""} ${r.saved ? "disabled" : ""}></td>
       <td><img class="uth" alt="" data-thumb="${i}" ${r.thumb ? `src="${r.thumb}"` : ""}></td>
       <td><div class="fname" title="${esc(r.name)}">${esc(r.file.name)}</div><div class="muted">${esc(r.time)}</div></td>
+      <td><select data-k="side" ${r.saved ? "disabled" : ""}>${["", "Left", "Right"].map((o) => `<option value="${o}" ${r.v.side === o ? "selected" : ""}>${o || "–"}</option>`).join("")}</select></td>
       ${UP_COLS.map(([k, , w]) => `<td><input type="text" class="${w}${bad(k)}" data-k="${k}" value="${esc(r.v[k] || "")}" ${r.saved ? "readonly" : ""}></td>`).join("")}
       <td>${statusHtml(r)}</td></tr>`;
   }
   function renderUpload() {
     const rows = up.rows;
-    $("#upTable").innerHTML = `<table class="data"><thead><tr><th><input type="checkbox" id="upAll" title="Tick / untick all"></th><th>Photo</th><th>File / time</th>${UP_COLS.map(([, h]) => `<th>${h}</th>`).join("")}<th>Status</th></tr></thead>
+    $("#upTable").innerHTML = `<table class="data"><thead><tr><th><input type="checkbox" id="upAll" title="Tick / untick all"></th><th>Photo</th><th>File / time</th><th title="Which side of the tiger is seen (for identification)">Side</th>${UP_COLS.map(([, h]) => `<th>${h}</th>`).join("")}<th>Status</th></tr></thead>
       <tbody>${rows.map(rowHtml).join("")}</tbody></table>`;
     $("#upSkipped").innerHTML = up.skipped.length ? `<p>Not photos (JPG), skipped: ${up.skipped.slice(0, 30).map((f) => esc(f.webkitRelativePath || f.name)).join(", ")}${up.skipped.length > 30 ? ` … and ${up.skipped.length - 30} more` : ""}</p>` : "";
     updateUploadSummary();
@@ -1388,6 +1389,7 @@
     const todo = up.rows.map((r, i) => [r, i]).filter(([r]) => r.sel && !r.saved && rowReady(r).ok).sort((a, b) => sortVal(a[0]) - sortVal(b[0]));
     if (!todo.length) return;
     const C = uploadColumns();
+    const identify = $("#upIdentify").checked;
     up.busy = true; up.stop = false;
     $("#upSaveBtn").disabled = true; $("#upStopBtn").hidden = false;
     const bar = document.querySelector(".up-bar"); bar.hidden = false;
@@ -1404,7 +1406,7 @@
       Object.entries(C).forEach(([k, h]) => { if (h && v[k] != null) values[h] = String(v[k]); });
       try {
         const data = await resizeToDataUrl(r.file, 2000);
-        const out = await api("add", { values, photo: { data: data.split(",")[1], mime: "image/jpeg" } });
+        const out = await api("add", { values, photo: { data: data.split(",")[1], mime: "image/jpeg" }, identify: identify, side: r.v.side || "" });
         if (!out.ok) throw new Error(out.error || "Not saved");
         r.saved = out.key; r.err = ""; r.sel = false; ok++;
         rememberDone(r.key);
@@ -1421,6 +1423,26 @@
     const left = todo.length - ok - fail;
     alertUp(`Finished: ${ok} photo${ok === 1 ? "" : "s"} saved to the sheet` + (fail ? `, ${fail} failed (see red Status, then press Save again to retry)` : "") + (left ? `, ${left} not done (stopped)` : "") + ".", !!fail && !ok);
     if (ok) toast(`${ok} new record${ok === 1 ? "" : "s"} added from photos.`);
+    if (ok && identify) loadIdResults();
+  }
+
+  // Results of the tiger identification link (sheet tab ID_Queue, written by the ID server)
+  const ID_CLASS = { "Auto-identified": "ok", "Confirmed by biologist": "ok", "New tiger": "ok", "Rejected": "err", "Error": "err", "Removed": "err" };
+  async function loadIdResults() {
+    const box = $("#idTable");
+    box.innerHTML = `<p class="muted small">Loading…</p>`;
+    try {
+      const out = await api("idStatus");
+      if (!out.ok) throw new Error(out.error || "Could not load");
+      const rows = out.rows || [];
+      if (!rows.length) { box.innerHTML = `<p class="muted small">No photos have been sent for identification yet.</p>`; return; }
+      box.innerHTML = `<table class="data"><thead><tr><th>No.</th><th>Sl_No</th><th>Photo</th><th>Side</th><th>Sent by</th><th>Status</th><th>Tiger_ID</th><th>Match points</th><th>Details</th><th>Updated</th></tr></thead><tbody>${
+        rows.map((r) => `<tr><td>${esc(r.Queue_No)}</td><td>${esc(r.Sl_No)}</td><td>${esc(r.File_Name)}</td><td>${esc(r.Side)}</td><td>${esc(r.Added_By)}</td>
+          <td><span class="up-st ${ID_CLASS[r.Status] || "warn"}">${esc(r.Status)}</span></td><td>${r.Tiger_ID ? `<b>${esc(r.Tiger_ID)}</b>` : ""}${r.Tiger_Code && r.Tiger_Code !== r.Tiger_ID ? ` <small class="muted">${esc(r.Tiger_Code)}</small>` : ""}</td>
+          <td>${esc(r.Match_Points)}</td><td class="small">${esc(r.Detail)}</td><td class="small">${esc(r.Updated_At)}</td></tr>`).join("")}</tbody></table>`;
+    } catch (err) {
+      box.innerHTML = `<p class="small err">${esc(err.message || "Could not load")}. If this keeps happening, the Apps Script may need the new version deployed (README → Automatic tiger identification).</p>`;
+    }
   }
   function wireUpload() {
     ["#upFolder", "#upFiles"].forEach((s) => $(s).addEventListener("change", (e) => { pickFiles(e.target.files); e.target.value = ""; }));
@@ -1433,6 +1455,7 @@
     $("#upGpsBtn").addEventListener("click", useGpsForMissing);
     $("#upFillBtn").addEventListener("click", fillAll);
     $("#upSaveBtn").addEventListener("click", saveUploads);
+    $("#idRefresh").addEventListener("click", loadIdResults);
     $("#upStopBtn").addEventListener("click", () => { up.stop = true; alertUp("Stopping after this photo…", false); });
     window.addEventListener("beforeunload", (e) => { if (up.busy) { e.preventDefault(); e.returnValue = ""; } });
   }
@@ -1443,6 +1466,7 @@
     document.querySelectorAll(".menu[data-view]").forEach((t) => t.classList.toggle("active", t.dataset.view === v));
     document.querySelectorAll(".view").forEach((s) => s.classList.toggle("active", s.id === "view-" + v));
     document.body.classList.toggle("on-upload", v === "upload");
+    if (v === "upload" && !document.body.classList.contains("locked") && !state.idLoaded) { state.idLoaded = true; loadIdResults(); }
     setTimeout(() => { map && map.invalidateSize(); mini && mini.invalidateSize();
       if (v === "map" && state.fitMain && state.lastBounds) { state.fitMain = false; map.fitBounds(state.lastBounds, { maxZoom: 15 }); }
       if (v === "dashboard" && state.fitMini && state.lastBounds) { state.fitMini = false; mini.fitBounds(state.lastBounds, { maxZoom: 14 }); } Object.values(charts).forEach((c) => c.resize()); }, 60);

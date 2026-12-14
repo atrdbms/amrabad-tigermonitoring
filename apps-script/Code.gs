@@ -20,6 +20,12 @@
  *      (Execute as: Me · Who has access: Anyone). The web-app URL stays the same.
  *   4. In the Google Sheet: File → Share → Publish to web → Stop publishing (every tab).
  *
+ * TIGER IDENTIFICATION LINK (optional) – see README → "Automatic tiger identification".
+ *   Photos uploaded on the "Upload Photos" page are saved in the Drive folder PHOTO_FOLDER_ID
+ *   and listed in the "ID_Queue" tab. The Tiger Stripes ID server fetches them from here with
+ *   the sync key (run setupIdentification once to create the tab and the key), and writes
+ *   each result back: Waiting for biologist / Auto-identified / Confirmed by biologist.
+ *
  * Passwords are never stored in this file or on GitHub. Keep the spreadsheet itself
  * shared only with people who may manage accounts.
  */
@@ -31,7 +37,12 @@ const USERS_SHEET = 'Users';                     // staff accounts (see above)
 const KEY_COLUMN = 'Sl_No';                      // unique number of each record
 const PHOTO_URL_COLUMN = 'photo_URL';            // link written here after upload
 const PHOTO_NAME_COLUMN = 'Photo';               // file name written here
-const PHOTO_FOLDER = 'Tiger monitoring database_Images'; // Drive folder for uploaded photos
+const PHOTO_FOLDER = 'Tiger monitoring database_Images'; // used only if PHOTO_FOLDER_ID cannot be opened
+const PHOTO_FOLDER_ID = '1pRDHI4WRgSfNqvJQh67wD7v1te63U5qt'; // Drive folder "Tiger_photos" for uploaded photos
+const ID_QUEUE_SHEET = 'ID_Queue';               // photos sent to the Tiger Stripes ID server, with results
+const ID_COLS = ['Queue_No', 'Sl_No', 'Drive_File_ID', 'File_Name', 'Side', 'Added_At', 'Added_By', 'Status',
+  'Tiger_ID', 'Tiger_Code', 'Match_Points', 'Detail', 'ID_Image_No', 'Sheet_Tiger_Set', 'Updated_At'];
+const TIGER_ID_COLUMN = 'Tiger_ID';              // filled from a final identification if it is empty
 const SESSION_HOURS = 12;                        // a sign-in lasts this long
 const MAX_FAILED_LOGINS = 5;                     // after this many wrong passwords…
 const LOCKOUT_MINUTES = 15;                      // …the username is blocked this long
@@ -45,11 +56,13 @@ function doPost(e) {
   try { req = JSON.parse(e.postData.contents); } catch (err) { return json_({ ok: false, error: 'Bad request.' }); }
   try {
     if (req.action === 'login') return json_(login_(req));
+    if (req.syncKey !== undefined) return json_(idServer_(req)); // the Tiger Stripes ID server
 
     const user = checkToken_(req.token);
     if (!user) return json_({ ok: false, auth: true, error: 'Please sign in again.' });
 
     if (req.action === 'data') return json_(readData_(user));
+    if (req.action === 'idStatus') return json_(idStatus_());
     if (req.action === 'add' || req.action === 'update') {
       if (user.role !== 'edit') return json_({ ok: false, error: 'Your account can view only, not edit.' });
       return json_(writeRecord_(req, user));
@@ -155,7 +168,7 @@ function writeRecord_(req, user) {
     const lastRow = sh.getLastRow();
     const keys = lastRow > 1 ? sh.getRange(2, keyIdx + 1, lastRow - 1, 1).getDisplayValues().map(function (r) { return String(r[0]).trim(); }) : [];
     const values = Object.assign({}, req.values || {});
-    let rowNum, key;
+    let rowNum, key, queued = null;
 
     if (req.action === 'add') {
       const max = keys.reduce(function (m, k) { return Math.max(m, Number(k) || 0); }, 0);
@@ -181,7 +194,8 @@ function writeRecord_(req, user) {
       const old = req.keepOldPhotos && rowNum <= lastRow && headers.indexOf(PHOTO_URL_COLUMN) >= 0
         ? String(sh.getRange(rowNum, headers.indexOf(PHOTO_URL_COLUMN) + 1).getDisplayValue()).trim() : '';
       values[PHOTO_URL_COLUMN] = old ? old + ' ' + link : link;
-      values[PHOTO_NAME_COLUMN] = PHOTO_FOLDER + '/' + name;
+      values[PHOTO_NAME_COLUMN] = folder.getName() + '/' + name;
+      if (req.identify) queued = enqueueForId_(key, file, req.side, user);
     }
 
     // write only the cells that were sent (other columns and formulas are left untouched)
@@ -194,15 +208,146 @@ function writeRecord_(req, user) {
     if (req.action === 'add') sh.getRange(rowNum, keyIdx + 1).setValue(Number(key));
 
     console.log(user.username + ' ' + req.action + ' record ' + key);
-    return { ok: true, key: key, row: rowNum, values: values };
+    return { ok: true, key: key, row: rowNum, values: values, queued: queued };
   } finally {
     lock.releaseLock();
   }
 }
 
 function photoFolder_() {
-  const it = DriveApp.getFoldersByName(PHOTO_FOLDER);
-  return it.hasNext() ? it.next() : DriveApp.createFolder(PHOTO_FOLDER);
+  try {
+    return DriveApp.getFolderById(PHOTO_FOLDER_ID);
+  } catch (err) {
+    // This Google account cannot open the Tiger_photos folder (not shared with it as Editor):
+    // keep saving photos in the old folder so uploads do not stop.
+    console.warn('Cannot open folder ' + PHOTO_FOLDER_ID + ': ' + err);
+    const it = DriveApp.getFoldersByName(PHOTO_FOLDER);
+    return it.hasNext() ? it.next() : DriveApp.createFolder(PHOTO_FOLDER);
+  }
+}
+
+// ---------- tiger identification queue ----------
+function idSheet_(create) {
+  const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
+  let sh = ss.getSheetByName(ID_QUEUE_SHEET);
+  if (!sh && create) {
+    sh = ss.insertSheet(ID_QUEUE_SHEET);
+    sh.getRange(1, 1, 1, ID_COLS.length).setValues([ID_COLS]).setFontWeight('bold');
+    sh.setFrozenRows(1);
+  }
+  return sh;
+}
+function idRows_(sh) {
+  const v = sh.getDataRange().getDisplayValues();
+  const H = v[0].map(function (h) { return String(h).trim(); });
+  const c = {}; ID_COLS.forEach(function (k) { c[k] = H.indexOf(k); });
+  return { v: v, c: c };
+}
+function enqueueForId_(key, file, side, user) {
+  const sh = idSheet_(true);
+  const last = sh.getLastRow();
+  const nums = last > 1 ? sh.getRange(2, 1, last - 1, 1).getValues().map(function (r) { return Number(r[0]) || 0; }) : [];
+  const q = nums.reduce(function (m, n) { return Math.max(m, n); }, 0) + 1;
+  const s = /^l/i.test(side || '') ? 'Left' : /^r/i.test(side || '') ? 'Right' : '';
+  const row = {};
+  row.Queue_No = q; row.Sl_No = key; row.Drive_File_ID = file.getId(); row.File_Name = file.getName(); row.Side = s;
+  row.Added_At = new Date(); row.Added_By = user.username; row.Status = 'Waiting to send'; row.Updated_At = new Date();
+  const H = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0].map(function (h) { return String(h).trim(); });
+  sh.getRange(last + 1, 1, 1, H.length).setValues([H.map(function (h) { return row[h] === undefined ? '' : row[h]; })]);
+  return q;
+}
+/** Last 300 entries, newest first, for the "Identification results" table on the website. */
+function idStatus_() {
+  const sh = idSheet_(false);
+  if (!sh || sh.getLastRow() < 2) return { ok: true, rows: [] };
+  const t = idRows_(sh), out = [];
+  for (let i = t.v.length - 1; i >= 1 && out.length < 300; i--) {
+    const o = {};
+    ID_COLS.forEach(function (k) { if (t.c[k] >= 0 && k !== 'Drive_File_ID') o[k] = t.v[i][t.c[k]]; });
+    out.push(o);
+  }
+  return { ok: true, rows: out };
+}
+
+// Requests from the Tiger Stripes ID server (no staff sign-in; checked with the sync key).
+function idServer_(req) {
+  const key = PropertiesService.getScriptProperties().getProperty('ID_SYNC_KEY');
+  if (!key || !safeEqual_(key, req.syncKey)) { Utilities.sleep(800); return { ok: false, error: 'Wrong sync key.' }; }
+  const sh = idSheet_(false);
+  if (!sh) return { ok: false, error: 'The ' + ID_QUEUE_SHEET + ' tab is missing. Run setupIdentification once.' };
+  const t = idRows_(sh), c = t.c;
+  const find = function (q) { for (let i = 1; i < t.v.length; i++) if (Number(t.v[i][c.Queue_No]) === Number(q)) return i; return -1; };
+
+  if (req.action === 'idPending') {
+    const limit = Math.min(Number(req.limit) || 20, 50), items = [];
+    let recs = null;
+    for (let i = 1; i < t.v.length && items.length < limit; i++) {
+      if (String(t.v[i][c.Status]).trim() !== 'Waiting to send') continue;
+      if (!recs) recs = recordsByKey_();
+      const r = recs[String(t.v[i][c.Sl_No]).trim()] || {};
+      items.push({ queueNo: Number(t.v[i][c.Queue_No]), slNo: t.v[i][c.Sl_No], fileId: t.v[i][c.Drive_File_ID],
+        side: t.v[i][c.Side], addedBy: t.v[i][c.Added_By], date: r.Date || '', lat: r.Latitude || '', lon: r.Longitude || '',
+        range: r.Range || '', beat: r.Beat || '', compt: r.Compt_No || '', location: r.Location || '' });
+    }
+    return { ok: true, items: items };
+  }
+  if (req.action === 'idPhoto') {
+    const i = find(req.queueNo);
+    if (i < 0) return { ok: false, gone: true, error: 'No such queue entry.' };
+    let blob;
+    try { blob = DriveApp.getFileById(t.v[i][c.Drive_File_ID]).getBlob(); }
+    catch (err) { return { ok: false, gone: true, error: 'The photo is missing from Google Drive.' }; }
+    return { ok: true, name: t.v[i][c.File_Name], mime: blob.getContentType(), data: Utilities.base64Encode(blob.getBytes()) };
+  }
+  if (req.action === 'idUpdate') {
+    const lock = LockService.getScriptLock();
+    lock.waitLock(30000);
+    try {
+      const i = find(req.queueNo);
+      if (i < 0) return { ok: false, error: 'No such queue entry.' };
+      const row = i + 1;
+      const set = function (k, v) { if (c[k] >= 0) sh.getRange(row, c[k] + 1).setValue(v == null ? '' : v); };
+      set('Status', req.status); set('Tiger_ID', req.tigerId); set('Tiger_Code', req.tigerCode);
+      set('Match_Points', req.points); set('Detail', req.detail); set('ID_Image_No', req.imageNo); set('Updated_At', new Date());
+      const was = String(t.v[i][c.Sheet_Tiger_Set] || '').trim();
+      const now = setRecordTiger_(t.v[i][c.Sl_No], was, req.final && req.tigerId ? String(req.tigerId) : '');
+      if (now !== null) set('Sheet_Tiger_Set', now);
+      return { ok: true };
+    } finally {
+      lock.releaseLock();
+    }
+  }
+  return { ok: false, error: 'Unknown action.' };
+}
+function recordsByKey_() {
+  const v = SpreadsheetApp.openById(SPREADSHEET_ID).getSheetByName(SHEET_NAME).getDataRange().getDisplayValues();
+  const H = v[0].map(function (h) { return String(h).trim(); });
+  const k = H.indexOf(KEY_COLUMN), out = {};
+  for (let i = 1; i < v.length; i++) {
+    const o = {}; H.forEach(function (h, j) { o[h] = v[i][j]; });
+    out[String(v[i][k]).trim()] = o;
+  }
+  return out;
+}
+// Put the identified tiger into the record's Tiger_ID cell, but only if staff left it empty
+// (or "Unknown"), or if it still holds what this link wrote before. Returns what the cell now
+// holds from this link ('' = nothing), or null if nothing changed.
+function setRecordTiger_(slNo, was, want) {
+  if (want === was) return null;
+  const sh = SpreadsheetApp.openById(SPREADSHEET_ID).getSheetByName(SHEET_NAME);
+  const H = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0].map(function (h) { return String(h).trim(); });
+  const k = H.indexOf(KEY_COLUMN), tc = H.indexOf(TIGER_ID_COLUMN);
+  if (k < 0 || tc < 0) return null;
+  const keys = sh.getRange(2, k + 1, Math.max(sh.getLastRow() - 1, 1), 1).getDisplayValues();
+  let row = -1;
+  for (let i = 0; i < keys.length; i++) if (String(keys[i][0]).trim() === String(slNo).trim()) { row = i + 2; break; }
+  if (row < 0) return null;
+  const cell = sh.getRange(row, tc + 1);
+  const cur = String(cell.getDisplayValue()).trim();
+  const free = cur === '' || /^(unknown|not identified|pending|na|n\/a|-+|\?)$/i.test(cur) || (was && cur === was);
+  if (!free) return was ? '' : null; // staff typed their own Tiger_ID: never overwrite it
+  cell.setValue(want);
+  return want;
 }
 
 function json_(o) {
@@ -220,6 +365,27 @@ function setupUsersTab() {
   sh.getRange(1, 1, 1, 4).setFontWeight('bold');
   sh.setFrozenRows(1);
   console.log('Users tab created. Sign in on the website as  admin  with password  ' + pw);
+}
+
+/**
+ * Run once to switch on the tiger identification link: creates the ID_Queue tab and a sync
+ * key, and checks that this Google account can save into the Tiger_photos folder.
+ * Copy the sync key from the execution log into the ID server's settings (ATR_SHEET_SYNC_KEY).
+ */
+function setupIdentification() {
+  idSheet_(true);
+  const p = PropertiesService.getScriptProperties();
+  let k = p.getProperty('ID_SYNC_KEY');
+  if (!k) { k = Utilities.getUuid().replace(/-/g, '') + Utilities.getUuid().replace(/-/g, ''); p.setProperty('ID_SYNC_KEY', k); }
+  try {
+    const f = DriveApp.getFolderById(PHOTO_FOLDER_ID);
+    const test = f.createFile('access-test.txt', 'ok');
+    test.setTrashed(true);
+    console.log('OK: photos will be saved in the Drive folder "' + f.getName() + '".');
+  } catch (err) {
+    console.log('PROBLEM: this Google account cannot save into the Tiger_photos folder. Share that folder with this account as Editor, then run setupIdentification again. (' + err + ')');
+  }
+  console.log('ID_Queue tab is ready. Sync key for the ID server (ATR_SHEET_SYNC_KEY):  ' + k);
 }
 
 /** Signs everyone out at once (e.g. if a password leaked). */

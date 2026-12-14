@@ -154,3 +154,25 @@ Menu **📂 Upload Photos** (only for accounts with role `edit`).
    new row in the sheet. Sl_No continues after the last number, oldest photo first.
 
 This uses the same Apps Script "add" action as **Add new record**, so no Apps Script change is needed.
+
+## Automatic tiger identification
+Photos saved on **Upload Photos** with the box *"Also send these photos for tiger identification"* ticked are:
+1. saved in the Google Drive folder **Tiger_photos** (`PHOTO_FOLDER_ID` in `apps-script/Code.gs`) and added as a new sheet row, as before;
+2. listed in a new sheet tab **ID_Queue** with the status *Waiting to send*;
+3. fetched every few minutes by the Tiger Stripes ID server (repo `atrdbms/atr-tiger-monitor`, which only works over Tailscale,
+   so it fetches the photos itself; nothing on the internet can push to it);
+4. matched there against the verified tigers. A very strong stripe match with a known tiger can be accepted automatically
+   (*Auto-identified*, only if an ID-system administrator has switched auto-accept on; a biologist still spot-checks it).
+   Everything else goes to the biologists' review queue (*Waiting for biologist*);
+5. the result is written back to ID_Queue and shown under **Tiger identification results** on the Upload Photos page.
+   When a tiger is decided, its ID is written into the record's Tiger_ID cell **only if staff left it empty or "Unknown"**.
+
+The match score is the number of matching stripe points, not a percentage. See the ID system's
+`docs/MATCHING_AND_VALIDATION.md` before relying on automatic results.
+
+One-time setup (Google account that owns the Apps Script):
+1. Share the Tiger_photos Drive folder with that Google account as **Editor**.
+2. Paste the new `apps-script/Code.gs` into the Apps Script project and Save.
+3. Choose **setupIdentification** in the toolbar and press **Run**. The log shows "OK" for the folder and a **sync key**.
+4. Deploy → Manage deployments → ✏ → Version: **New version** → Deploy (the link stays the same).
+5. On the ID server, add `ATR_SHEET_SYNC_URL` (the web-app link in `config.js → apiUrl`) and `ATR_SHEET_SYNC_KEY` (the sync key) to `deploy/.env`, then restart it.
