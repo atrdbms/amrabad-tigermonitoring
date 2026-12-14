@@ -218,9 +218,17 @@
       <div class="card" id="upStep3" hidden>
         <div class="card-h">Step 3 · Save to Google Sheet and Drive</div>
         <div class="up-body">
+          <label class="up-id"><input type="checkbox" id="upIdentify" checked> 🐯 Also send these photos for <b>tiger identification</b> (Tiger Stripes ID system). Set the <b>Side</b> column to Left or Right where you can see it: it helps the match.</label>
           <div class="toolbar wrap"><button class="btn primary" id="upSaveBtn">💾 Save</button><button class="btn" id="upStopBtn" hidden>■ Stop</button><span id="upMsg" class="small"></span></div>
           <div class="up-bar" hidden><i id="upBar"></i></div>
           <p class="muted small">Each photo is saved to the Google Drive folder and gets its own new row in the sheet. Sl_No numbers follow the photo dates (oldest first), after the last number already in the sheet. Keep this page open until it says finished.</p>
+        </div>
+      </div>
+      <div class="card" id="idCard">
+        <div class="card-h">🐯 Tiger identification results <button class="btn sm" id="idRefresh">🔄 Refresh</button></div>
+        <div class="up-body">
+          <p class="muted small">The ID system picks up new photos every few minutes. <b>Auto-identified</b>: a very strong stripe match with a known tiger (a biologist still spot-checks it). <b>Waiting for biologist</b>: no sure match, a biologist decides in the ID system. When a tiger is decided, its ID is written into the record's Tiger_ID if that was left empty.</p>
+          <div class="table-wrap" id="idTable"><p class="muted small">Press Refresh to see results.</p></div>
         </div>
       </div>
     </section>
