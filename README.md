@@ -167,6 +167,11 @@ Photos saved on **Upload Photos** with the box *"Also send these photos for tige
 5. the result is written back to ID_Queue and shown under **Tiger identification results** on the Upload Photos page.
    When a tiger is decided, its ID is written into the record's Tiger_ID cell **only if staff left it empty or "Unknown"**.
 
+Photos uploaded **directly in the Tiger Stripes system** (not from this website) also get a new record here once
+biologists have identified them: date, month, year, Tiger_ID, Range, Beat, Compt_No, GPS, the photo (saved to Tiger_photos,
+linked in photo_URL) and a remark with the ID-system photo number. Division / Section / Block are copied from an existing
+record in the same compartment. Only photos decided after the link was switched on are added.
+
 The match score is the number of matching stripe points, not a percentage. See the ID system's
 `docs/MATCHING_AND_VALIDATION.md` before relying on automatic results.
 

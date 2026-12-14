@@ -280,14 +280,15 @@ function idServer_(req) {
 
   if (req.action === 'idPending') {
     const limit = Math.min(Number(req.limit) || 20, 50), items = [];
-    let recs = null;
+    let recs = null, RC = {};
     for (let i = 1; i < t.v.length && items.length < limit; i++) {
       if (String(t.v[i][c.Status]).trim() !== 'Waiting to send') continue;
-      if (!recs) recs = recordsByKey_();
+      if (!recs) { recs = recordsByKey_(); RC = colNames_(Object.keys(recs[Object.keys(recs)[0]] || {})); }
       const r = recs[String(t.v[i][c.Sl_No]).trim()] || {};
+      const g = function (k) { return RC[k] ? r[RC[k]] || '' : ''; };
       items.push({ queueNo: Number(t.v[i][c.Queue_No]), slNo: t.v[i][c.Sl_No], fileId: t.v[i][c.Drive_File_ID],
-        side: t.v[i][c.Side], addedBy: t.v[i][c.Added_By], date: r.Date || '', lat: r.Latitude || '', lon: r.Longitude || '',
-        range: r.Range || '', beat: r.Beat || '', compt: r.Compt_No || '', location: r.Location || '' });
+        side: t.v[i][c.Side], addedBy: t.v[i][c.Added_By], date: g('date'), lat: g('lat'), lon: g('lon'),
+        range: g('range'), beat: g('beat'), compt: g('compt'), location: g('location') });
     }
     return { ok: true, items: items };
   }
@@ -299,6 +300,7 @@ function idServer_(req) {
     catch (err) { return { ok: false, gone: true, error: 'The photo is missing from Google Drive.' }; }
     return { ok: true, name: t.v[i][c.File_Name], mime: blob.getContentType(), data: Utilities.base64Encode(blob.getBytes()) };
   }
+  if (req.action === 'idExport') return idExport_(req, sh);
   if (req.action === 'idUpdate') {
     const lock = LockService.getScriptLock();
     lock.waitLock(30000);
@@ -319,6 +321,75 @@ function idServer_(req) {
   }
   return { ok: false, error: 'Unknown action.' };
 }
+// Sheet columns by meaning (same names the website understands; case, spaces and _ ignored).
+const COL_ALIASES = {
+  date: ['Date', 'Date of Capture', 'Capture Date'], monthCode: ['Month_Code', 'Month Code'], month: ['Month'], year: ['Year'],
+  tiger: ['Tiger_ID', 'Tiger ID', 'TigerID'], evid: ['Tiger_evid', 'Tiger Evidence', 'Evidence'], division: ['Division'],
+  range: ['Range', 'Range Name'], section: ['Section'], beat: ['Beat', 'Beat Name'], block: ['Block'],
+  compt: ['Compt_No', 'Compt No', 'Compartment', 'Compt'], location: ['Location'], lat: ['Latitude', 'Lat'],
+  lon: ['Longitude', 'Long', 'Lon'], remarks: ['Remarks', 'Remark']
+};
+function colNames_(headers) {
+  const norm = function (x) { return String(x).toLowerCase().replace(/[\s_.]/g, ''); };
+  const out = {};
+  Object.keys(COL_ALIASES).forEach(function (k) {
+    const al = COL_ALIASES[k].map(norm);
+    const h = headers.find(function (x) { return al.indexOf(norm(x)) >= 0; });
+    if (h) out[k] = h;
+  });
+  return out;
+}
+const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+
+// A photo identified by biologists in the Tiger Stripes system that did not come from this
+// website: add it as a new record (with the photo saved in Drive) and list it in ID_Queue.
+function idExport_(req, qsh) {
+  const sh = SpreadsheetApp.openById(SPREADSHEET_ID).getSheetByName(SHEET_NAME);
+  const headers = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0].map(function (h) { return String(h).trim(); });
+  const C = colNames_(headers);
+  const v = {};
+  const put = function (k, val) { if (C[k] && val !== undefined && val !== null && String(val) !== '') v[C[k]] = String(val); };
+  const m = String(req.date || '').match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+  put('date', req.date);
+  if (m) { put('monthCode', Number(m[2])); put('month', MONTH_NAMES[Number(m[2]) - 1]); put('year', m[3]); }
+  put('tiger', req.tigerId); put('evid', 'CT_image'); put('range', req.range); put('beat', req.beat); put('compt', req.compt);
+  put('location', req.location); put('lat', req.lat); put('lon', req.lon);
+  put('remarks', 'Identified in Tiger Stripes ID system (photo #' + req.imageNo + (req.tigerCode ? ', ' + req.tigerCode : '') +
+    (req.camera ? ', camera ' + req.camera : '') + ')');
+  // Division / Section / Block: copy from an existing record in the same compartment (or beat)
+  const recs = recordsByKey_();
+  const same = function (r, k, val) { return C[k] && val && String(r[C[k]]).trim().toLowerCase() === String(val).trim().toLowerCase(); };
+  const keys = Object.keys(recs);
+  let like = null;
+  for (let i = keys.length - 1; i >= 0 && !like; i--) { const r = recs[keys[i]]; if (same(r, 'compt', req.compt) && same(r, 'range', req.range)) like = r; }
+  for (let i = keys.length - 1; i >= 0 && !like; i--) { const r = recs[keys[i]]; if (same(r, 'beat', req.beat) && same(r, 'range', req.range)) like = r; }
+  if (like) ['division', 'section', 'block'].forEach(function (k) { if (C[k] && like[C[k]]) v[C[k]] = like[C[k]]; });
+
+  const add = { action: 'add', values: v };
+  if (req.photo) add.photo = { data: req.photo, mime: 'image/jpeg' };
+  const out = writeRecord_(add, { username: 'tiger-stripes' });
+  if (!out.ok) return out;
+  const link = String(out.values[PHOTO_URL_COLUMN] || '');
+  const fid = (link.match(/id=([\w-]+)/) || [])[1] || '';
+
+  const lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    const last = qsh.getLastRow();
+    const nums = last > 1 ? qsh.getRange(2, 1, last - 1, 1).getValues().map(function (r) { return Number(r[0]) || 0; }) : [];
+    const q = nums.reduce(function (a, n) { return Math.max(a, n); }, 0) + 1;
+    const row = { Queue_No: q, Sl_No: out.key, Drive_File_ID: fid, File_Name: out.values[PHOTO_NAME_COLUMN] || '', Side: '',
+      Added_At: new Date(), Added_By: 'Tiger Stripes system', Status: req.status || '', Tiger_ID: req.tigerId || '',
+      Tiger_Code: req.tigerCode || '', Match_Points: req.points == null ? '' : req.points, Detail: req.detail || '',
+      ID_Image_No: req.imageNo, Sheet_Tiger_Set: req.tigerId || '', Updated_At: new Date() };
+    const H = qsh.getRange(1, 1, 1, qsh.getLastColumn()).getValues()[0].map(function (h) { return String(h).trim(); });
+    qsh.getRange(last + 1, 1, 1, H.length).setValues([H.map(function (h) { return row[h] === undefined ? '' : row[h]; })]);
+    return { ok: true, queueNo: q, slNo: out.key };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
 function recordsByKey_() {
   const v = SpreadsheetApp.openById(SPREADSHEET_ID).getSheetByName(SHEET_NAME).getDataRange().getDisplayValues();
   const H = v[0].map(function (h) { return String(h).trim(); });
@@ -336,7 +407,7 @@ function setRecordTiger_(slNo, was, want) {
   if (want === was) return null;
   const sh = SpreadsheetApp.openById(SPREADSHEET_ID).getSheetByName(SHEET_NAME);
   const H = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0].map(function (h) { return String(h).trim(); });
-  const k = H.indexOf(KEY_COLUMN), tc = H.indexOf(TIGER_ID_COLUMN);
+  const k = H.indexOf(KEY_COLUMN), tc = H.indexOf(colNames_(H).tiger || TIGER_ID_COLUMN);
   if (k < 0 || tc < 0) return null;
   const keys = sh.getRange(2, k + 1, Math.max(sh.getLastRow() - 1, 1), 1).getDisplayValues();
   let row = -1;
