@@ -125,7 +125,10 @@
     document.body.classList.add("locked");
     $("#loginMsg").textContent = msg || ""; $("#loginMsg").className = msg ? "small err" : "small";
     $("#loginPass").value = "";
-    setTimeout(() => $(($("#loginUser").value ? "#loginPass" : "#loginUser")).focus(), 50);
+    showFingerprintButton();
+    if (!fpSaved()) setTimeout(() => $(($("#loginUser").value ? "#loginPass" : "#loginUser")).focus(), 50);
+    // in the ATR-DBMS app the fingerprint prompt can open by itself
+    else if (fpSaved().kind === "app" && !showLogin.autoTried) { showLogin.autoTried = true; setTimeout(fpSignIn, 300); }
   }
   function unlock(s) {
     document.body.classList.remove("locked");
@@ -144,15 +147,145 @@
     if (!API) { msg.textContent = "The data service link is missing in config.js → apiUrl."; msg.className = "small err"; return; }
     $("#loginBtn").disabled = true; msg.className = "small"; msg.textContent = "Signing in…";
     try {
-      const out = await api("login", { username: $("#loginUser").value.trim(), password: $("#loginPass").value });
+      const u = $("#loginUser").value.trim(), p = $("#loginPass").value;
+      const out = await api("login", { username: u, password: p });
       if (!out.ok) throw new Error(out.error || "Sign-in failed.");
-      setSession({ token: out.token, user: out.user, role: out.role, exp: out.exp }, $("#loginRemember").checked);
-      $("#loginPass").value = ""; msg.textContent = "";
-      unlock(session());
-      load();
+      finishLogin(out, $("#loginRemember").checked);
+      offerFingerprint(u, p);
     } catch (err) {
       msg.textContent = err.message; msg.className = "small err";
     } finally { $("#loginBtn").disabled = false; }
+  }
+  function finishLogin(out, remember) {
+    setSession({ token: out.token, user: out.user, role: out.role, exp: out.exp }, remember);
+    $("#loginPass").value = ""; $("#loginMsg").textContent = "";
+    unlock(session());
+    load();
+  }
+
+  // ---------- fingerprint sign-in ----------
+  // After the first username/password sign-in on a device, the person can choose to use the
+  // fingerprint (or face / phone screen lock) next time. The username and password are kept on this
+  // device only, encrypted with a key that the phone or laptop releases only after the fingerprint
+  // (WebAuthn passkey "PRF" key). They are then sent to the sign-in service as usual, so a changed
+  // password or a user set to Active = No still stops access. In the ATR-DBMS Android app the app's
+  // own fingerprint check is used instead.
+  const FP_KEY = "atr_fp";
+  const b64 = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf)));
+  const unb64 = (str) => Uint8Array.from(atob(str), (c) => c.charCodeAt(0));
+  const rand = (n) => crypto.getRandomValues(new Uint8Array(n));
+  const fpSaved = () => { try { return JSON.parse(localStorage.getItem(FP_KEY) || "null"); } catch (e) { return null; } };
+  const appBio = () => { try { return IN_APP && ATRApp.biometricAvailable && ATRApp.biometricAvailable(); } catch (e) { return false; } };
+  async function webFpAvailable() {
+    try { return !!(window.PublicKeyCredential && window.isSecureContext && await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable()); } catch (e) { return false; }
+  }
+  async function prfKey(cred) {
+    const r = cred.getClientExtensionResults && cred.getClientExtensionResults().prf;
+    const first = r && r.results && r.results.first;
+    return first ? crypto.subtle.importKey("raw", first, "AES-GCM", false, ["encrypt", "decrypt"]) : null;
+  }
+  async function webFpGet(saved) {
+    const cred = await navigator.credentials.get({ publicKey: {
+      challenge: rand(32), userVerification: "required", timeout: 60000,
+      allowCredentials: [{ type: "public-key", id: unb64(saved.id) }],
+      extensions: { prf: { eval: { first: unb64(saved.salt) } } } } });
+    return prfKey(cred);
+  }
+  // in the app: ask the phone for the fingerprint, then call back
+  function appFpCheck() {
+    return new Promise((res, rej) => {
+      window.__atrFpOk = () => { clearTimeout(t); res(true); };
+      const t = setTimeout(() => rej(new Error("Fingerprint was not confirmed.")), 60000);
+      ATRApp.authenticate("__atrFpOk");
+    });
+  }
+  async function offerFingerprint(u, p) {
+    const saved = fpSaved();
+    if (saved && saved.user.toLowerCase() === u.toLowerCase()) return;   // already set up for this user
+    const web = !IN_APP && await webFpAvailable();
+    if (!web && !appBio()) return;
+    const box = document.createElement("div");
+    box.className = "modal fp-offer";
+    box.innerHTML = `<div class="modal-box"><div class="modal-h"><span>👆 Fingerprint sign-in</span></div>
+      <p>Use your fingerprint (or face / phone lock) to sign in next time on this device, instead of typing the password?</p>
+      <p class="small muted" id="fpOfferMsg"></p>
+      <div class="fp-actions"><button class="btn primary" id="fpYes">Yes, use fingerprint</button><button class="btn" id="fpNo">Not now</button></div></div>`;
+    document.body.appendChild(box);
+    const close = () => box.remove();
+    box.querySelector("#fpNo").onclick = close;
+    box.querySelector("#fpYes").onclick = async () => {
+      const m = box.querySelector("#fpOfferMsg");
+      m.textContent = "Touch the fingerprint sensor…";
+      try {
+        if (!web) {
+          await appFpCheck();
+          localStorage.setItem(FP_KEY, JSON.stringify({ kind: "app", user: u, data: b64(new TextEncoder().encode(JSON.stringify({ u, p }))) }));
+        } else {
+          const salt = rand(32);
+          const cred = await navigator.credentials.create({ publicKey: {
+            rp: { name: "ATR Tiger Monitoring" }, challenge: rand(32),
+            user: { id: rand(16), name: u, displayName: u + " (Tiger Monitoring)" },
+            pubKeyCredParams: [{ type: "public-key", alg: -7 }, { type: "public-key", alg: -257 }],
+            authenticatorSelection: { authenticatorAttachment: "platform", userVerification: "required", residentKey: "preferred" },
+            timeout: 60000, extensions: { prf: { eval: { first: salt } } } } });
+          const ext = cred.getClientExtensionResults().prf || {};
+          if (!ext.enabled && !(ext.results && ext.results.first)) throw new Error("This browser can't use the fingerprint for sign-in. Please keep using the password, or try Chrome or Safari.");
+          const saved = { kind: "web", user: u, id: b64(cred.rawId), salt: b64(salt) };
+          let key = await prfKey(cred);
+          if (!key) { m.textContent = "Touch the fingerprint sensor once more to finish…"; key = await webFpGet(saved); }
+          if (!key) throw new Error("This browser can't use the fingerprint for sign-in. Please keep using the password.");
+          const iv = rand(12);
+          const ct = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, new TextEncoder().encode(JSON.stringify({ u, p })));
+          localStorage.setItem(FP_KEY, JSON.stringify(Object.assign(saved, { iv: b64(iv), ct: b64(ct) })));
+        }
+        close(); toast("Fingerprint sign-in is on for this device.");
+      } catch (err) {
+        m.textContent = err.name === "NotAllowedError" ? "Fingerprint was cancelled. You can try again next time you sign in." : err.message;
+        box.querySelector("#fpYes").hidden = true; box.querySelector("#fpNo").textContent = "Close";
+      }
+    };
+  }
+  function showFingerprintButton() {
+    const saved = fpSaved();
+    let w = $("#fpLogin");
+    if (!w) {
+      w = document.createElement("div"); w.id = "fpLogin"; w.className = "fp-login";
+      w.innerHTML = `<button type="button" class="btn primary" id="fpBtn"></button>
+        <div class="small muted">or sign in with your password below · <a href="#" id="fpForget">forget fingerprint on this device</a></div>`;
+      $("#loginForm h2").after(w);
+      $("#fpBtn").onclick = fpSignIn;
+      $("#fpForget").onclick = (e) => { e.preventDefault(); localStorage.removeItem(FP_KEY); showFingerprintButton(); };
+    }
+    w.hidden = !saved;
+    if (saved) { $("#fpBtn").textContent = `👆 Sign in with fingerprint (${saved.user})`; $("#loginUser").value = saved.user; }
+  }
+  async function fpSignIn() {
+    const saved = fpSaved(); if (!saved) return;
+    const msg = $("#loginMsg");
+    msg.className = "small"; msg.textContent = "Touch the fingerprint sensor…"; $("#fpBtn").disabled = true;
+    try {
+      let creds;
+      if (saved.kind === "app") {
+        if (!IN_APP) throw new Error("Please sign in with your password.");
+        await appFpCheck();
+        creds = JSON.parse(new TextDecoder().decode(unb64(saved.data)));
+      } else {
+        const key = await webFpGet(saved);
+        if (!key) throw new Error("This browser can't use the fingerprint for sign-in. Please sign in with your password.");
+        const pt = await crypto.subtle.decrypt({ name: "AES-GCM", iv: unb64(saved.iv) }, key, unb64(saved.ct));
+        creds = JSON.parse(new TextDecoder().decode(pt));
+      }
+      msg.textContent = "Signing in…";
+      const out = await api("login", { username: creds.u, password: creds.p });
+      if (!out.ok) {
+        if (/wrong username or password/i.test(out.error || "")) { localStorage.removeItem(FP_KEY); showFingerprintButton(); throw new Error("Your password has changed. Please sign in with the new password once; you can turn the fingerprint on again."); }
+        throw new Error(out.error || "Sign-in failed.");
+      }
+      finishLogin(out, IN_APP);
+    } catch (err) {
+      msg.className = "small err";
+      msg.textContent = err.name === "NotAllowedError" ? "Fingerprint was cancelled. Press the fingerprint button to try again, or use your password." : err.message;
+    } finally { $("#fpBtn").disabled = false; }
   }
 
   // ---------- load ----------
@@ -1503,7 +1636,7 @@
     wirePhotoModal(); wireBuilders(); wireEditor(); wireUpload();
     $("#loginForm").addEventListener("submit", doLogin);
     if (IN_APP) { $("#loginRemember").checked = true; $("#loginRemember").closest("label").hidden = true; }
-    $("#logoutBtn").addEventListener("click", () => signOut("You have signed out."));
+    $("#logoutBtn").addEventListener("click", () => { showLogin.autoTried = true; signOut("You have signed out."); });
     initMaps();
     document.querySelectorAll(".menu[data-view]").forEach((t) => t.addEventListener("click", () => switchView(t.dataset.view)));
     document.querySelectorAll("[data-goto]").forEach((a) => a.addEventListener("click", (e) => { e.preventDefault(); switchView(a.dataset.goto); }));
