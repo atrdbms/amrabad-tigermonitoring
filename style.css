@@ -420,3 +420,11 @@ body.on-upload #filterBar { display: none; }
 .up-id input { vertical-align: -2px; margin-right: 4px; }
 #idCard .card-h { display: flex; align-items: center; gap: 10px; }
 #idCard .card-h .btn { margin-left: auto; }
+
+/* ---------- fingerprint sign-in ---------- */
+.fp-login { display: flex; flex-direction: column; gap: 6px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+.fp-login .btn { justify-content: center; padding: 12px; font-size: 15px; }
+.fp-offer { z-index: 6000; }
+.fp-offer .modal-box { width: min(380px, 92vw); }
+.fp-offer p { margin: 0 0 8px; }
+.fp-actions { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
