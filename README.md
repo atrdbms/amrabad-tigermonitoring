@@ -10,7 +10,7 @@ rows in the sheet show up automatically. Without signing in, no data is sent to 
 - Logos (ATR and Government of Telangana emblem) are built into `index.html`; no image files to upload.
 - `app.js`     – filtering, map, report and export logic
 - `shared.js`  – helpers used by both pages
-- `upload/`    – the Tiger photo upload page
+- `upload/`    – the Tiger photo upload page (`upload/tiger-check/` = the tiger and blur check)
 - `style.css`  – look and print layout
 
 ## Pages
@@ -172,6 +172,29 @@ To remove a wrong photo, delete its row in the sheet and its file in the Drive f
 4. Press **Save**. Each photo goes to the Drive folder *Tiger monitoring database_Images* and gets a
    new row in the sheet. Sl_No continues after the last number, oldest photo first.
 
+
+## Tiger photo check
+Every photo chosen on **Tiger photo upload** is checked on the phone or computer itself (`upload/tiger-check/`). No photo is
+sent to any outside service. The check (about 8 MB) is downloaded the first time.
+
+| Photo | What happens |
+|---|---|
+| Clear tiger | Accepted |
+| Tiger partly blurred, stripes still visible | Staff are asked: "This photo is blurred. Take it or not?" |
+| Too blurred | Refused: "This photo is blurred, please upload a clear photo" |
+| No tiger seen (other animals, people, empty forest, pugmarks, scat) | Refused: "It is not a Tiger photo, please upload correct photo" |
+
+If the check cannot start (for example no internet the first time), nothing can be saved until **Try again** works.
+The limits are in `config.js` → `photoCheck`. The check guides staff on this page; it is not a security control.
+
+**How it was made.** EfficientNetV2-B0 (Keras weights, Apache 2.0) with a small tiger layer trained on camera trap photos from the
+WCS Camera Traps dataset (LILA BC, CDLA-Permissive) and photos from Open Images (CC BY). No reserve photo was used for training.
+It runs with TensorFlow.js 4.22.0 (Apache 2.0).
+
+**How well it works**, on photos kept out of training (5-fold test, limit 50 %):
+- 312 camera trap photos labelled tiger: 251 recognised, 61 refused. Many of the refused ones show no visible tiger, only a small part, or a washed-out picture.
+- 899 ordinary tiger photos: 21 refused.
+- 6,617 photos without a tiger (other animals, people, empty forest): 13 accepted by mistake, most often zebras.
 
 ## Automatic tiger identification
 Photos saved on **Tiger photo upload** with the box *"Also send these photos for tiger identification"* ticked are:

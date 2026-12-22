@@ -20,6 +20,13 @@ window.ATR_CONFIG = {
   // Staff accounts are kept in the "Users" tab of the sheet. See README → "Sign-in and data protection".
   apiUrl: "https://script.google.com/macros/s/AKfycbz0mBwhC6RFoTsmZHqUkPoS3iHf95bb6-D99nSa-lsgTNh7cXoe2xW4O4Mzy7koC1lFdg/exec",
 
+  // Photo check on the "Tiger photo upload" page (runs on the phone or computer, no photo is sent anywhere).
+  photoCheck: {
+    tigerMin: 0.5,    // the check must be at least this sure that the photo shows a tiger (0.5 = 50 %)
+    blurAsk: 55,      // from this much blur on the tiger, staff are asked "Take it or not?"  (clear photos: about 5–40)
+    blurRefuse: 100,  // from this much blur the photo is refused
+  },
+
   // Tiger profile photos (optional). Easiest: add a tab named "Tiger_Profiles" to the
   // sheet with columns  Tiger_ID | Profile_Photo_URL | Name | Remarks ; it is read
   // automatically through the service above. Or list them here directly:

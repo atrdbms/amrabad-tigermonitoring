@@ -36,6 +36,8 @@
   // existing Apps Script "add" action (one new row per photo, Sl_No = next number).
   const up = { rows: [], skipped: [], busy: false, stop: false };
   const TWICE = "Same photo chosen twice";
+  const LIMITS = Object.assign({ tigerMin: 0.5, blurAsk: 55, blurRefuse: 100 }, CFG.photoCheck);
+  const NOT_TIGER = "It is not a Tiger photo, please upload correct photo", BLURRED = "This photo is blurred, please upload a clear photo";
   const UP_DONE_KEY = "atr_uploaded_files";
 
   // Minimal EXIF reader: DateTimeOriginal / DateTime and GPS latitude / longitude.
@@ -201,6 +203,7 @@
 
   async function pickFiles(list) {
     if (up.busy) return;
+    $("#upPickMsg").classList.remove("up-done");
     if (!info && !(await loadInfo())) return;
     const files = [...list];
     const jpgs = files.filter((f) => /\.jpe?g$/i.test(f.name) || f.type === "image/jpeg");
@@ -224,27 +227,82 @@
         sel: true, saved: "", err: "",
       };
       Object.assign(row.v, lookupPlace(layers, lat, lon));
+      if (d && !exifDate(ex.when, "")) row.nameDate = row.v.date; // WhatsApp copies lose the date the photo was taken
       if (already.has(row.key)) row.note = "Already uploaded from this computer";
       if (row.note || !rowReady(row).ok) row.sel = false;
       rows.push(row);
       if (i % 20 === 19) $("#upPickMsg").textContent = `Reading photos… ${i + 1} of ${jpgs.length}`;
     }
     await markRepeats(rows);
+    rows.forEach((r) => { r.want = !r.note; r.sel = false; }); // ticked once the photo check has passed it
     rows.sort((a, b) => sortVal(a) - sortVal(b) || natural(a.name, b.name));
     up.rows = rows;
     $("#upPickMsg").textContent = `${rows.length} photos read.`;
     $("#upStep2").hidden = false; $("#upStep3").hidden = false; askCancel(false);
     $("#upMsg").textContent = ""; $("#upMsg").className = "small"; document.querySelector(".up-bar").hidden = true;
     renderUpload();
+    checkPhotos(rows);
     makeThumbs(rows);
+  }
+
+  // ---------- is it a tiger, and is it clear? (tiger-check/tiger-check.js, runs on this device) ----------
+  let checking = null;
+  async function checkPhotos(rows) {
+    if (checking === rows) return;
+    checking = rows;
+    const next = () => rows.find((r) => !r.check && !r.dup);
+    try {
+      for (let r = next(); r && up.rows === rows; r = next()) {
+        let url = "";
+        try {
+          await window.ATR_TIGER_CHECK.load();
+        } catch (e) {
+          rows.forEach((x) => { if (!x.check && !x.dup) x.check = "off"; });
+          renderUpload(); return;
+        }
+        try {
+          url = URL.createObjectURL(r.file);
+          const im = new Image(); im.src = url; await im.decode();
+          r.check = (await window.ATR_TIGER_CHECK.check(im, LIMITS)).verdict;
+        } catch (e) { r.check = "bad"; } finally { URL.revokeObjectURL(url); }
+        if (up.rows !== rows || !rows.includes(r)) continue; // cancelled or removed meanwhile
+        r.sel = !!r.want && rowReady(r).ok;
+        refreshRow(rows.indexOf(r)); updateUploadSummary();
+        await new Promise((ok) => setTimeout(ok)); // keep the page responsive
+      }
+    } finally { if (checking === rows) checking = null; }
+  }
+  function checkAgain() {
+    up.rows.forEach((r) => { if (r.check === "off") r.check = ""; });
+    renderUpload(); checkPhotos(up.rows);
+  }
+  // Refused by the photo check: the reason, or ""
+  function refused(r) {
+    return { nottiger: NOT_TIGER, blurred: BLURRED, bad: "This photo cannot be opened, please upload another one" }[r.check] || "";
+  }
+  const ASK = "This photo is blurred. Take it or not?";
+  // Photos that need attention, above the table (on a phone the Status column is far to the right)
+  function renderNotices() {
+    const rows = up.rows, item = (r, text, extra = "") => `<li data-n="${rows.indexOf(r)}"><img class="uth" alt="" ${r.thumb ? `src="${r.thumb}"` : ""}><div><b>${text}</b><div class="fname">${esc(r.file.name)}</div>${extra}</div></li>`;
+    const ask = rows.filter((r) => r.check === "ask" && !r.took && !r.dup && !r.saved), no = rows.filter((r) => refused(r) && !r.dup);
+    const wait = rows.filter((r) => !r.check && !r.dup).length, off = rows.some((r) => r.check === "off");
+    $("#upCheck").innerHTML =
+      (wait ? `<p class="up-note">🔍 Checking photos… ${wait} left</p>` : "") +
+      (off ? `<div class="up-note bad"><b>The photo check could not start, so nothing can be saved yet.</b> Connect to the internet and press <button type="button" class="btn sm" data-again>Try again</button></div>` : "") +
+      (ask.length ? `<ul class="up-note ask">${ask.map((r) => item(r, ASK, `<button type="button" class="btn sm primary" data-take>Take it</button> <button type="button" class="btn sm" data-leave>Do not take</button>`)).join("")}</ul>` : "") +
+      (no.length ? `<ul class="up-note bad">${no.map((r) => item(r, `⛔ ${esc(refused(r))}`)).join("")}</ul>` : "");
   }
   function sortVal(r) { const d = parseDate(r.v.date); return d ? d.y * 1e10 + d.m * 1e8 + d.d * 1e6 + Number((r.time || "").replace(/\D/g, "").padEnd(6, "0").slice(0, 6)) : 9e15; }
   function rowReady(r) {
     if (r.dup) return { ok: false, why: r.dup };
+    if (refused(r)) return { ok: false, why: refused(r) };
     const d = parseDate(r.v.date), lat = parseFloat(r.v.lat), lon = parseFloat(r.v.lon);
     if (!d) return { ok: false, why: "No date – type it (dd/mm/yyyy)" };
     if (!r.v.lat && !r.v.lon) return { ok: false, why: "No GPS – type Latitude/Longitude" };
     if (!validLL(lat, lon)) return { ok: false, why: "Latitude/Longitude look wrong" };
+    if (!r.check) return { ok: false, wait: true, why: "Checking the photo…" };
+    if (r.check === "off") return { ok: false, wait: true, why: "Photo check did not start" };
+    if (r.check === "ask" && !r.took) return { ok: false, wait: true, why: ASK };
     return { ok: true };
   }
   function statusHtml(r) {
@@ -253,15 +311,16 @@
     if (r.err) return `<span class="up-st err">✖ ${esc(r.err)}</span>`;
     if (r.dup) return `<span class="up-st warn">⛔ ${esc(r.dup)}, will not be saved again</span>`;
     const st = rowReady(r);
-    if (!st.ok) return `<span class="up-st err">${esc(st.why)}</span>`;
+    if (!st.ok) return `<span class="up-st ${st.wait ? "warn" : "err"}">${refused(r) ? "⛔ " : ""}${esc(st.why)}</span>`;
     const outside = !r.v.range && !r.v.compt ? `<span class="up-st warn">Outside ATR boundary maps</span><br>` : "";
-    return outside + (r.note ? `<span class="up-st warn">⚠ ${esc(r.note)}</span>` : `<span class="up-st ok">Ready</span>`);
+    const date = r.nameDate && r.v.date === r.nameDate ? `<span class="up-st warn">⚠ Date is from the file name, please check it</span><br>` : "";
+    return outside + date + (r.note ? `<span class="up-st warn">⚠ ${esc(r.note)}</span>` : `<span class="up-st ok">Ready</span>`);
   }
   function rowHtml(r, i) {
     const st = rowReady(r);
     const bad = (k) => (!st.ok && ((k === "date" && !parseDate(r.v.date)) || ((k === "lat" || k === "lon") && /GPS|Latitude/.test(st.why))) ? " bad" : "");
     return `<tr data-r="${i}" class="${r.saved ? "done" : ""}${r.sel || r.saved ? "" : " off"}">
-      <td><input type="checkbox" data-sel ${r.sel ? "checked" : ""} ${r.saved || r.dup ? "disabled" : ""}>${r.saved ? "" : `<button type="button" class="up-x" data-remove title="Remove this photo from the list" aria-label="Remove ${esc(r.file.name)}">✕</button>`}</td>
+      <td><input type="checkbox" data-sel ${r.sel ? "checked" : ""} ${r.saved || r.dup || refused(r) ? "disabled" : ""}>${r.saved ? "" : `<button type="button" class="up-x" data-remove title="Remove this photo from the list" aria-label="Remove ${esc(r.file.name)}">✕</button>`}</td>
       <td><img class="uth" alt="" data-thumb="${i}" ${r.thumb ? `src="${r.thumb}"` : ""}></td>
       <td><div class="fname" title="${esc(r.name)}">${esc(r.file.name)}</div><div class="muted">${esc(r.time)}</div></td>
       <td><select data-k="side" ${r.saved ? "disabled" : ""}>${["", "Left", "Right"].map((o) => `<option value="${o}" ${r.v.side === o ? "selected" : ""}>${o || "–"}</option>`).join("")}</select></td>
@@ -284,10 +343,12 @@
     const rows = up.rows;
     const saved = rows.filter((r) => r.saved).length;
     const todo = rows.filter((r) => r.sel && !r.saved && rowReady(r).ok).length;
-    const need = rows.filter((r) => !r.saved && !r.dup && !rowReady(r).ok).length;
+    const no = rows.filter((r) => !r.dup && refused(r)).length, ask = rows.filter((r) => !r.dup && r.check === "ask" && !r.took).length;
+    const need = rows.filter((r) => { const st = rowReady(r); return !r.saved && !r.dup && !refused(r) && !st.ok && !st.wait; }).length;
     const dup = rows.filter((r) => r.dup).length;
     const warn = rows.filter((r) => !r.saved && !r.dup && r.note).length;
-    $("#upSummary").textContent = `· ${rows.length} photos · ${todo} ticked and ready` + (need ? ` · ${need} need date or GPS` : "") + (dup ? ` · ${dup} already uploaded` : "") + (warn ? ` · ${warn} already uploaded from this device (not ticked)` : "") + (saved ? ` · ${saved} saved` : "");
+    renderNotices();
+    $("#upSummary").textContent = `· ${rows.length} photos · ${todo} ticked and ready` + (no ? ` · ${no} not accepted` : "") + (ask ? ` · ${ask} blurred, take or not?` : "") + (need ? ` · ${need} need date or GPS` : "") + (dup ? ` · ${dup} already uploaded` : "") + (warn ? ` · ${warn} already uploaded from this device (not ticked)` : "") + (saved ? ` · ${saved} saved` : "");
     $("#upSaveBtn").textContent = `💾 Save ${todo} photo${todo === 1 ? "" : "s"} to the sheet`;
     $("#upSaveBtn").disabled = !todo || up.busy;
   }
@@ -296,7 +357,9 @@
       if (up.rows !== rows) return; // cancelled, or a new folder was chosen
       if (!rows.includes(r)) continue; // removed from the list
       try { r.thumb = await resizeToDataUrl(r.file, 160); } catch (e) { continue; }
-      const im = up.rows === rows && $(`#upTable img[data-thumb="${rows.indexOf(r)}"]`); if (im) im.src = r.thumb;
+      if (up.rows !== rows) return;
+      const i = rows.indexOf(r);
+      [`#upTable img[data-thumb="${i}"]`, `#upCheck li[data-n="${i}"] img`].forEach((s) => { const im = $(s); if (im) im.src = r.thumb; });
     }
   }
   // Take one photo off the list, or cancel all of them. Nothing already saved (or kept on the phone) is touched.
@@ -307,15 +370,15 @@
     if (!up.rows.length) { clearAll("Cancelled. Nothing was saved."); return; }
     // the other copy of a photo chosen twice can now be saved
     const twin = up.rows.find((r) => r.hash && r.hash === gone.hash);
-    if (twin && twin.dup === TWICE && !gone.dup) { twin.dup = ""; twin.sel = rowReady(twin).ok; }
-    renderUpload();
+    if (twin && twin.dup === TWICE && !gone.dup) { twin.dup = ""; twin.want = true; twin.check = gone.check; twin.took = false; twin.sel = rowReady(twin).ok; }
+    renderUpload(); checkPhotos(up.rows);
   }
-  function clearAll(msg) {
+  function clearAll(msg, good) {
     up.rows = []; up.skipped = [];
-    $("#upTable").innerHTML = ""; $("#upSkipped").innerHTML = "";
+    $("#upTable").innerHTML = ""; $("#upSkipped").innerHTML = ""; $("#upCheck").innerHTML = "";
     ["#upLat", "#upLon", "#upAllEvid", "#upAllTiger", "#upAllLoc", "#upAllRem"].forEach((s) => { $(s).value = ""; });
     $("#upStep2").hidden = true; $("#upStep3").hidden = true;
-    $("#upPickMsg").textContent = msg;
+    $("#upPickMsg").textContent = msg; $("#upPickMsg").classList.toggle("up-done", !!good);
     window.scrollTo({ top: 0 });
   }
   function askCancel(on) { $("#upCancelBtn").hidden = on; $("#upCancelAsk").hidden = !on; }
@@ -397,8 +460,16 @@
     }
     $("#upBar").style.width = "100%";
     up.busy = false; $("#upStopBtn").hidden = true; $("#upCancelBtn").hidden = false; updateUploadSummary();
-    const left = todo.length - ok - fail - repeats;
-    alertUp(`Finished: ${ok - waiting} photo${ok - waiting === 1 ? "" : "s"} saved to the sheet` + (waiting ? `, ${waiting} kept on this phone (no internet) and will upload by themselves` : "") + (repeats ? `, ${repeats} already uploaded before (not saved again)` : "") + (fail ? `, ${fail} failed (see red Status, then press Save again to retry)` : "") + (left ? `, ${left} not done (stopped)` : "") + ".", !!fail && !ok);
+    const left = todo.length - ok - fail - repeats, stopped = up.stop && left > 0;
+    const msg = `Finished: ${ok - waiting} photo${ok - waiting === 1 ? "" : "s"} saved to the sheet` + (waiting ? `, ${waiting} kept on this phone (no internet) and will upload by themselves` : "") + (repeats ? `, ${repeats} already uploaded before (not saved again)` : "") + (fail ? `, ${fail} failed (see red Status, then press Save again to retry)` : "") + (left ? `, ${left} not done (stopped)` : "") + ".";
+    if (stopped) { alertUp(msg, !!fail && !ok); return; }
+    if (fail) { // keep only the photos that failed, ticked for another try
+      up.rows = up.rows.filter((r) => r.err); up.skipped = [];
+      up.rows.forEach((r) => { r.sel = true; });
+      renderUpload(); alertUp(msg, true); return;
+    }
+    const others = up.rows.filter((r) => !r.saved && !r.dup).length;
+    clearAll(`✔ ${msg}${others ? ` ${others} other photo${others === 1 ? " was" : "s were"} not saved.` : ""} You can choose the next photos now.`, true);
   }
 
   function wireUpload() {
@@ -410,6 +481,13 @@
       if (x) { removeRow(+x.closest("tr").dataset.r); return; }
       const im = e.target.closest("img.uth");
       if (im) { const r = up.rows[+im.dataset.thumb]; if (!r) return; const lb = $("#lightbox"); const url = URL.createObjectURL(r.file); lb.querySelector("img").src = url; lb.querySelector(".lb-open").href = url; lb.hidden = false; }
+    });
+    $("#upCheck").addEventListener("click", (e) => {
+      if (up.busy) return;
+      if (e.target.closest("[data-again]")) { checkAgain(); return; }
+      const li = e.target.closest("li[data-n]"), i = li ? +li.dataset.n : -1, r = up.rows[i]; if (!r) return;
+      if (e.target.closest("[data-leave]")) removeRow(i);
+      else if (e.target.closest("[data-take]")) { r.took = true; r.sel = rowReady(r).ok; refreshRow(i); updateUploadSummary(); }
     });
     $("#upGpsBtn").addEventListener("click", useGpsForMissing);
     $("#upFillBtn").addEventListener("click", fillAll);
