@@ -9,6 +9,8 @@ rows in the sheet show up automatically. Without signing in, no data is sent to 
 - `config.js`  – **the only file you normally edit**: titles, logos, sheet link, map start point, column names
 - Logos (ATR and Government of Telangana emblem) are built into `index.html`; no image files to upload.
 - `app.js`     – filtering, map, report and export logic
+- `shared.js`  – helpers used by both pages
+- `upload/`    – the Tiger photo upload page
 - `style.css`  – look and print layout
 
 ## Pages
@@ -17,7 +19,8 @@ rows in the sheet show up automatically. Without signing in, no data is sent to 
 - **Tiger Profiles** – one card per tiger: latest photo, records, first/last seen, ranges, beats.
 - **Reports** – printable report on letterhead with both logos and signature lines.
 - **Records** – the full sheet as a sortable table.
-- **Upload Photos** – pick a folder of camera trap photos; date, GPS and Range/Beat/Compartment are filled in automatically (edit accounts only).
+- **ID Results** – results of the tiger identification link (edit accounts only).
+- **Tiger photo upload** (`upload/`) – a separate page with its own icon on the ATR-DBMS main window: add camera trap photos without opening the database.
 
 ## Features
 - Filter panel (M-STrIPES style): choose values, then press **Apply Filter**. Cascading filters: Year, Month, Tiger ID, Division, Range, Section, Beat, Block, Compt. No,
@@ -104,10 +107,15 @@ the data cannot be opened by anyone who just has the website link.
 |---|---|---|---|
 | admin | (long password) | edit | Yes |
 | dfo | (long password) | view | Yes |
+| rangestaff | (long password) | upload | Yes |
 
-- *edit* can view, edit records and upload photos; *view* can only view and export.
+- *edit* can view, edit records and upload photos; *view* can only view and export; *upload* can only add photos on
+  the Tiger photo upload page and never receives any tiger record.
 - To remove someone, set **Active** to `No` or delete the row. It takes effect on their next click.
-- A sign-in lasts 12 hours. "Keep me signed in on this computer" keeps it after the browser closes.
+- **The password is asked every time Tiger Monitoring is opened or reloaded.** Nothing is remembered on the device and there
+  is no fingerprint sign-in. An open page signs out after 12 hours.
+- Tiger Monitoring needs internet: records are not kept on the phone for offline use.
+- Changing a password ends every sign-in made with the old one.
 - 5 wrong passwords lock that username for 15 minutes.
 - To sign everyone out at once (e.g. a password leaked): in Apps Script run `signOutEveryone`.
 - Share the Google Sheet itself only with the people who manage accounts, since it holds the passwords.
@@ -137,9 +145,14 @@ Accounts with the *view* role do not see the edit buttons, and the service refus
 
 If you change `Code.gs` later: **Deploy → Manage deployments → ✏ → Version: New version → Deploy** (the URL stays the same).
 
-## Uploading a folder of camera trap photos
+## Tiger photo upload
 
-Menu **📂 Upload Photos** (only for accounts with role `edit`).
+The **Tiger photo upload** icon on the ATR-DBMS main window opens `upload/`. It accepts accounts with role `upload` or `edit`.
+Its sign-in can only add photos: the service refuses to send it any record. The page stays signed in on the device for up to
+30 days so that photos can be added without internet; the ATR-DBMS app sends them when the internet is back.
+
+**Needs the current `apps-script/Code.gs`.** Deploy the new version first, and only then give anyone the role `upload`
+(an older version treats an unknown role as `view`).
 
 1. Press **Choose a folder** and pick the folder of tiger photos (JPG). Sub-folders are included.
 2. The site reads the **date** and **GPS latitude/longitude** stored inside each photo, and finds
@@ -153,10 +166,9 @@ Menu **📂 Upload Photos** (only for accounts with role `edit`).
 4. Press **Save**. Each photo goes to the Drive folder *Tiger monitoring database_Images* and gets a
    new row in the sheet. Sl_No continues after the last number, oldest photo first.
 
-This uses the same Apps Script "add" action as **Add new record**, so no Apps Script change is needed.
 
 ## Automatic tiger identification
-Photos saved on **Upload Photos** with the box *"Also send these photos for tiger identification"* ticked are:
+Photos saved on **Tiger photo upload** with the box *"Also send these photos for tiger identification"* ticked are:
 1. saved in the Google Drive folder **Tiger_photos** (`PHOTO_FOLDER_ID` in `apps-script/Code.gs`) and added as a new sheet row, as before;
 2. listed in a new sheet tab **ID_Queue** with the status *Waiting to send*;
 3. fetched every few minutes by the Tiger Stripes ID server (repo `atrdbms/atr-tiger-monitor`, which only works over Tailscale,
@@ -164,7 +176,7 @@ Photos saved on **Upload Photos** with the box *"Also send these photos for tige
 4. matched there against the verified tigers. A very strong stripe match with a known tiger can be accepted automatically
    (*Auto-identified*, only if an ID-system administrator has switched auto-accept on; a biologist still spot-checks it).
    Everything else goes to the biologists' review queue (*Waiting for biologist*);
-5. the result is written back to ID_Queue and shown under **Tiger identification results** on the Upload Photos page.
+5. the result is written back to ID_Queue and shown on the **ID Results** page of Tiger Monitoring.
    When a tiger is decided, its ID is written into the record's Tiger_ID cell **only if staff left it empty or "Unknown"**.
 
 Photos uploaded **directly in the Tiger Stripes system** (not from this website) also get a new record here once

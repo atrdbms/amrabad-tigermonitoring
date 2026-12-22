@@ -5,7 +5,6 @@
 (function () {
   "use strict";
   const CFG = window.ATR_CONFIG;
-  const MONTHS = ["January","February","March","April","May","June","July","August","September","October","November","December"];
   const EMPTY_PHOTO = new Set(["", "no", "nil", "na", "n/a", "-", "--", "0", "none", "false", "not available", "without photo", "no photo"]);
 
   const state = {
@@ -14,69 +13,14 @@
     pending: {}, pPhoto: "", pSearch: "",
   };
 
-  // ---------- helpers ----------
-  const $ = (s, el = document) => el.querySelector(s);
-  const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-  const norm = (s) => String(s || "").toLowerCase().replace(/[\s._\-()/]+/g, "");
-  const natural = (a, b) => String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: "base" });
-  const uniq = (arr) => [...new Set(arr.filter((v) => v !== "" && v != null))];
-
-  function findColumn(headers, aliases) {
-    const map = new Map(headers.map((h) => [norm(h), h]));
-    for (const a of aliases) if (map.has(norm(a))) return map.get(norm(a));
-    // looser: header starts with alias (e.g. "Latitude (Decimal)")
-    for (const a of aliases) {
-      const n = norm(a);
-      if (n.length < 3) continue;
-      const hit = headers.find((h) => norm(h).startsWith(n));
-      if (hit) return hit;
-    }
-    return null;
-  }
-
-  function parseCoord(v) {
-    if (v == null) return NaN;
-    let s = String(v).trim();
-    if (!s) return NaN;
-    const neg = /[SW]/i.test(s) || /^-/.test(s);
-    const nums = s.match(/\d+(?:\.\d+)?/g);
-    if (!nums) return NaN;
-    let d = parseFloat(nums[0]);
-    const isDecimal = /^\s*[NSEW]?\s*-?\d+(?:\.\d+)?\s*°?\s*[NSEW]?\s*$/i.test(s);
-    if (!isDecimal && nums.length >= 2) {
-      const m = parseFloat(nums[1] || 0), sec = parseFloat(nums[2] || 0);
-      if (m < 60 && sec < 60) d = d + m / 60 + sec / 3600;
-    }
-    return neg ? -d : d;
-  }
-
+  // ---------- helpers (shared.js) ----------
+  const { MONTHS, $, esc, norm, natural, uniq, findColumn, parseCoord, parseDate, resizeToDataUrl, postPrivate } = window.ATR_SHARED;
   function normMonth(v) {
     const s = String(v ?? "").trim();
     if (!s) return "";
     if (/^\d{1,2}$/.test(s)) { const n = +s; return n >= 1 && n <= 12 ? MONTHS[n - 1] : s; }
     const hit = MONTHS.find((m) => m.toLowerCase().startsWith(s.toLowerCase().slice(0, 3)));
     return hit || s;
-  }
-
-  // Returns {y, m, d} from common Indian / ISO / sheet formats.
-  function parseDate(v) {
-    const s = String(v ?? "").trim();
-    if (!s) return null;
-    let m = s.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})/);
-    if (m) return { y: +m[1], m: +m[2], d: +m[3] };
-    m = s.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{2,4})/);
-    if (m) {
-      let a = +m[1], b = +m[2], y = +m[3];
-      if (y < 100) y += 2000;
-      // default dd/mm/yyyy; switch if that is impossible
-      if (b > 12 && a <= 12) [a, b] = [b, a];
-      return { y, m: b, d: a };
-    }
-    m = s.match(/^(\d{1,2})[\s-]([A-Za-z]{3,})[\s-,]*(\d{4})/);
-    if (m) { const mi = MONTHS.findIndex((x) => x.toLowerCase().startsWith(m[2].toLowerCase().slice(0, 3))); if (mi >= 0) return { y: +m[3], m: mi + 1, d: +m[1] }; }
-    const t = Date.parse(s);
-    if (!isNaN(t)) { const dt = new Date(t); return { y: dt.getFullYear(), m: dt.getMonth() + 1, d: dt.getDate() }; }
-    return null;
   }
 
   function photoLinks(v) {
@@ -102,22 +46,22 @@
 
   // ---------- sign-in ----------
   const API = CFG.apiUrl || CFG.editApiUrl;
-  const TOKEN_KEY = "atr_session";
-  const session = () => { try { return JSON.parse(sessionStorage.getItem(TOKEN_KEY) || localStorage.getItem(TOKEN_KEY) || "null"); } catch (e) { return null; } };
-  // ATR-DBMS Android app: always keep the sign-in on the phone. The page itself only opens after the
-  // ATR-DBMS fingerprint/password unlock (atr-guard.js), so after the first username/password sign-in
-  // the fingerprint opens Tiger Monitoring directly until the sign-in expires (SESSION_HOURS in Apps Script).
-  const IN_APP = !!window.ATRApp;
-  function setSession(s, remember) {
-    if (IN_APP) remember = true;
-    sessionStorage.removeItem(TOKEN_KEY); localStorage.removeItem(TOKEN_KEY);
-    if (s) (remember ? localStorage : sessionStorage).setItem(TOKEN_KEY, JSON.stringify(s));
-  }
+  // The password is asked every time the page opens: the sign-in is held in memory only, never saved on the
+  // device, and there is no fingerprint sign-in. Records are not kept on the phone either (postPrivate).
+  let sess = null;
+  const MSG_KEY = "atr_signout_msg";
+  // Remove what earlier versions saved: the sign-in, the fingerprint password and the offline copy of the records.
+  (function forgetSaved() {
+    try { ["atr_session", "atr_fp"].forEach((k) => { localStorage.removeItem(k); sessionStorage.removeItem(k); }); } catch (e) { /* storage blocked */ }
+    try {
+      if (window.ATROffline) [API + '|{"action":"data"}', API + '|{"action":"idStatus"}', API + "|main"].forEach((k) => { if (ATROffline.cacheGet(k)) ATROffline.cachePut(k, ""); });
+    } catch (e) { /* older app */ }
+  })();
+  // Back button: a page restored from the browser's memory must ask for the password again.
+  window.addEventListener("pageshow", (e) => { if (e.persisted) location.reload(); });
+
   async function api(action, extra = {}) {
-    const s = session();
-    const res = await fetch(API, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" },
-      body: JSON.stringify(Object.assign({ action, token: s && s.token }, extra)) });
-    const out = await res.json();
+    const out = await postPrivate(API, Object.assign({ action, token: sess && sess.token }, extra));
     if (out.auth) { signOut(out.error); throw new Error(out.error || "Please sign in again."); }
     return out;
   }
@@ -125,10 +69,7 @@
     document.body.classList.add("locked");
     $("#loginMsg").textContent = msg || ""; $("#loginMsg").className = msg ? "small err" : "small";
     $("#loginPass").value = "";
-    showFingerprintButton();
-    if (!fpSaved()) setTimeout(() => $(($("#loginUser").value ? "#loginPass" : "#loginUser")).focus(), 50);
-    // in the ATR-DBMS app the fingerprint prompt can open by itself
-    else if (fpSaved().kind === "app" && !showLogin.autoTried) { showLogin.autoTried = true; setTimeout(fpSignIn, 300); }
+    setTimeout(() => $(($("#loginUser").value ? "#loginPass" : "#loginUser")).focus(), 50);
   }
   function unlock(s) {
     document.body.classList.remove("locked");
@@ -137,9 +78,12 @@
     switchView((document.querySelector(".menu.active") || {}).dataset?.view || "dashboard");
   }
   function signOut(msg) {
-    setSession(null);
-    state.rawRows = []; state.records = []; state.filtered = [];
-    showLogin(msg);
+    const had = !!sess;
+    sess = null;
+    if (!had) { showLogin(msg); return; }
+    // reload, so no tiger record stays in the page behind the sign-in screen
+    try { sessionStorage.setItem(MSG_KEY, msg || ""); } catch (e) { /* message only */ }
+    location.reload();
   }
   async function doLogin(ev) {
     ev.preventDefault();
@@ -150,142 +94,17 @@
       const u = $("#loginUser").value.trim(), p = $("#loginPass").value;
       const out = await api("login", { username: u, password: p });
       if (!out.ok) throw new Error(out.error || "Sign-in failed.");
-      finishLogin(out, $("#loginRemember").checked);
-      offerFingerprint(u, p);
+      if (out.role === "upload") throw new Error("This account can only upload photos. Please use Tiger photo upload on the ATR-DBMS main window.");
+      finishLogin(out);
     } catch (err) {
       msg.textContent = err.message; msg.className = "small err";
     } finally { $("#loginBtn").disabled = false; }
   }
-  function finishLogin(out, remember) {
-    setSession({ token: out.token, user: out.user, role: out.role, exp: out.exp }, remember);
+  function finishLogin(out) {
+    sess = { token: out.token, user: out.user, role: out.role, exp: out.exp };
     $("#loginPass").value = ""; $("#loginMsg").textContent = "";
-    unlock(session());
+    unlock(sess);
     load();
-  }
-
-  // ---------- fingerprint sign-in ----------
-  // After the first username/password sign-in on a device, the person can choose to use the
-  // fingerprint (or face / phone screen lock) next time. The username and password are kept on this
-  // device only, encrypted with a key that the phone or laptop releases only after the fingerprint
-  // (WebAuthn passkey "PRF" key). They are then sent to the sign-in service as usual, so a changed
-  // password or a user set to Active = No still stops access. In the ATR-DBMS Android app the app's
-  // own fingerprint check is used instead.
-  const FP_KEY = "atr_fp";
-  const b64 = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf)));
-  const unb64 = (str) => Uint8Array.from(atob(str), (c) => c.charCodeAt(0));
-  const rand = (n) => crypto.getRandomValues(new Uint8Array(n));
-  const fpSaved = () => { try { return JSON.parse(localStorage.getItem(FP_KEY) || "null"); } catch (e) { return null; } };
-  const appBio = () => { try { return IN_APP && ATRApp.biometricAvailable && ATRApp.biometricAvailable(); } catch (e) { return false; } };
-  async function webFpAvailable() {
-    try { return !!(window.PublicKeyCredential && window.isSecureContext && await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable()); } catch (e) { return false; }
-  }
-  async function prfKey(cred) {
-    const r = cred.getClientExtensionResults && cred.getClientExtensionResults().prf;
-    const first = r && r.results && r.results.first;
-    return first ? crypto.subtle.importKey("raw", first, "AES-GCM", false, ["encrypt", "decrypt"]) : null;
-  }
-  async function webFpGet(saved) {
-    const cred = await navigator.credentials.get({ publicKey: {
-      challenge: rand(32), userVerification: "required", timeout: 60000,
-      allowCredentials: [{ type: "public-key", id: unb64(saved.id) }],
-      extensions: { prf: { eval: { first: unb64(saved.salt) } } } } });
-    return prfKey(cred);
-  }
-  // in the app: ask the phone for the fingerprint, then call back
-  function appFpCheck() {
-    return new Promise((res, rej) => {
-      window.__atrFpOk = () => { clearTimeout(t); res(true); };
-      const t = setTimeout(() => rej(new Error("Fingerprint was not confirmed.")), 60000);
-      ATRApp.authenticate("__atrFpOk");
-    });
-  }
-  async function offerFingerprint(u, p) {
-    const saved = fpSaved();
-    if (saved && saved.user.toLowerCase() === u.toLowerCase()) return;   // already set up for this user
-    const web = !IN_APP && await webFpAvailable();
-    if (!web && !appBio()) return;
-    const box = document.createElement("div");
-    box.className = "modal fp-offer";
-    box.innerHTML = `<div class="modal-box"><div class="modal-h"><span>👆 Fingerprint sign-in</span></div>
-      <p>Use your fingerprint (or face / phone lock) to sign in next time on this device, instead of typing the password?</p>
-      <p class="small muted" id="fpOfferMsg"></p>
-      <div class="fp-actions"><button class="btn primary" id="fpYes">Yes, use fingerprint</button><button class="btn" id="fpNo">Not now</button></div></div>`;
-    document.body.appendChild(box);
-    const close = () => box.remove();
-    box.querySelector("#fpNo").onclick = close;
-    box.querySelector("#fpYes").onclick = async () => {
-      const m = box.querySelector("#fpOfferMsg");
-      m.textContent = "Touch the fingerprint sensor…";
-      try {
-        if (!web) {
-          await appFpCheck();
-          localStorage.setItem(FP_KEY, JSON.stringify({ kind: "app", user: u, data: b64(new TextEncoder().encode(JSON.stringify({ u, p }))) }));
-        } else {
-          const salt = rand(32);
-          const cred = await navigator.credentials.create({ publicKey: {
-            rp: { name: "ATR Tiger Monitoring" }, challenge: rand(32),
-            user: { id: rand(16), name: u, displayName: u + " (Tiger Monitoring)" },
-            pubKeyCredParams: [{ type: "public-key", alg: -7 }, { type: "public-key", alg: -257 }],
-            authenticatorSelection: { authenticatorAttachment: "platform", userVerification: "required", residentKey: "preferred" },
-            timeout: 60000, extensions: { prf: { eval: { first: salt } } } } });
-          const ext = cred.getClientExtensionResults().prf || {};
-          if (!ext.enabled && !(ext.results && ext.results.first)) throw new Error("This browser can't use the fingerprint for sign-in. Please keep using the password, or try Chrome or Safari.");
-          const saved = { kind: "web", user: u, id: b64(cred.rawId), salt: b64(salt) };
-          let key = await prfKey(cred);
-          if (!key) { m.textContent = "Touch the fingerprint sensor once more to finish…"; key = await webFpGet(saved); }
-          if (!key) throw new Error("This browser can't use the fingerprint for sign-in. Please keep using the password.");
-          const iv = rand(12);
-          const ct = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, new TextEncoder().encode(JSON.stringify({ u, p })));
-          localStorage.setItem(FP_KEY, JSON.stringify(Object.assign(saved, { iv: b64(iv), ct: b64(ct) })));
-        }
-        close(); toast("Fingerprint sign-in is on for this device.");
-      } catch (err) {
-        m.textContent = err.name === "NotAllowedError" ? "Fingerprint was cancelled. You can try again next time you sign in." : err.message;
-        box.querySelector("#fpYes").hidden = true; box.querySelector("#fpNo").textContent = "Close";
-      }
-    };
-  }
-  function showFingerprintButton() {
-    const saved = fpSaved();
-    let w = $("#fpLogin");
-    if (!w) {
-      w = document.createElement("div"); w.id = "fpLogin"; w.className = "fp-login";
-      w.innerHTML = `<button type="button" class="btn primary" id="fpBtn"></button>
-        <div class="small muted">or sign in with your password below · <a href="#" id="fpForget">forget fingerprint on this device</a></div>`;
-      $("#loginForm h2").after(w);
-      $("#fpBtn").onclick = fpSignIn;
-      $("#fpForget").onclick = (e) => { e.preventDefault(); localStorage.removeItem(FP_KEY); showFingerprintButton(); };
-    }
-    w.hidden = !saved;
-    if (saved) { $("#fpBtn").textContent = `👆 Sign in with fingerprint (${saved.user})`; $("#loginUser").value = saved.user; }
-  }
-  async function fpSignIn() {
-    const saved = fpSaved(); if (!saved) return;
-    const msg = $("#loginMsg");
-    msg.className = "small"; msg.textContent = "Touch the fingerprint sensor…"; $("#fpBtn").disabled = true;
-    try {
-      let creds;
-      if (saved.kind === "app") {
-        if (!IN_APP) throw new Error("Please sign in with your password.");
-        await appFpCheck();
-        creds = JSON.parse(new TextDecoder().decode(unb64(saved.data)));
-      } else {
-        const key = await webFpGet(saved);
-        if (!key) throw new Error("This browser can't use the fingerprint for sign-in. Please sign in with your password.");
-        const pt = await crypto.subtle.decrypt({ name: "AES-GCM", iv: unb64(saved.iv) }, key, unb64(saved.ct));
-        creds = JSON.parse(new TextDecoder().decode(pt));
-      }
-      msg.textContent = "Signing in…";
-      const out = await api("login", { username: creds.u, password: creds.p });
-      if (!out.ok) {
-        if (/wrong username or password/i.test(out.error || "")) { localStorage.removeItem(FP_KEY); showFingerprintButton(); throw new Error("Your password has changed. Please sign in with the new password once; you can turn the fingerprint on again."); }
-        throw new Error(out.error || "Sign-in failed.");
-      }
-      finishLogin(out, IN_APP);
-    } catch (err) {
-      msg.className = "small err";
-      msg.textContent = err.name === "NotAllowedError" ? "Fingerprint was cancelled. Press the fingerprint button to try again, or use your password." : err.message;
-    } finally { $("#fpBtn").disabled = false; }
   }
 
   // ---------- load ----------
@@ -299,7 +118,7 @@
     return { headers: H.filter(Boolean), rows };
   }
   async function load() {
-    const s = session();
+    const s = sess;
     if (!s || !s.token || (s.exp && Date.now() > s.exp)) { signOut(s ? "Your session ended. Please sign in again." : ""); return; }
     unlock(s);
     setStatus("Loading data from Google Sheet…");
@@ -990,16 +809,6 @@
     $("#pmImg").src = cur ? cur.thumb : ""; $("#pmImg").hidden = !cur;
     $("#photoModal").hidden = false;
   }
-  function resizeToDataUrl(file, max = 700) {
-    return new Promise((res, rej) => {
-      const fr = new FileReader();
-      fr.onload = () => { const im = new Image(); im.onload = () => {
-        const k = Math.min(1, max / Math.max(im.width, im.height)); const cv = document.createElement("canvas");
-        cv.width = Math.round(im.width * k); cv.height = Math.round(im.height * k);
-        cv.getContext("2d").drawImage(im, 0, 0, cv.width, cv.height); res(cv.toDataURL("image/jpeg", 0.85)); }; im.onerror = rej; im.src = fr.result; };
-      fr.onerror = rej; fr.readAsDataURL(file);
-    });
-  }
   function wirePhotoModal() {
     $("#pmClose").onclick = () => ($("#photoModal").hidden = true);
     $("#pmUrl").oninput = (e) => { const p = photoLinks(e.target.value.trim())[0]; pmData = p ? e.target.value.trim() : null; if (p) { $("#pmImg").src = p.thumb; $("#pmImg").dataset.alt = p.alt || ""; $("#pmImg").hidden = false; } };
@@ -1247,318 +1056,6 @@
     XLSX.writeFile(wb, `ATR_tiger_report_${stamp()}.xlsx`);
   }
 
-  // ---------- bulk upload: a folder of camera trap photos → Drive + new sheet rows ----------
-  // Reads the date and GPS from each JPEG's EXIF, finds Division/Range/Section/Beat/Block/Compt
-  // from the boundary KMLs, shows an editable preview, then saves each photo with the
-  // existing Apps Script "add" action (one new row per photo, Sl_No = next number).
-  const up = { rows: [], skipped: [], busy: false, stop: false };
-  const UP_DONE_KEY = "atr_uploaded_files";
-
-  // Minimal EXIF reader: DateTimeOriginal / DateTime and GPS latitude / longitude.
-  async function readExif(file) {
-    const buf = await file.slice(0, 512 * 1024).arrayBuffer();
-    const dv = new DataView(buf);
-    if (dv.byteLength < 4 || dv.getUint16(0) !== 0xFFD8) return {};
-    let p = 2;
-    while (p + 4 <= dv.byteLength) {
-      if (dv.getUint8(p) !== 0xFF) return {};
-      const marker = dv.getUint8(p + 1), len = dv.getUint16(p + 2);
-      if (marker === 0xDA || marker === 0xD9) return {};
-      if (marker === 0xE1 && p + 10 <= dv.byteLength && dv.getUint32(p + 4) === 0x45786966) return parseTiff(dv, p + 10);
-      p += 2 + len;
-    }
-    return {};
-  }
-  function parseTiff(dv, t) {
-    const le = dv.getUint16(t) === 0x4949;
-    const u16 = (o) => dv.getUint16(o, le), u32 = (o) => dv.getUint32(o, le);
-    const SIZE = { 1: 1, 2: 1, 3: 2, 4: 4, 5: 8, 7: 1, 9: 4, 10: 8 };
-    function readIfd(off) {
-      const out = {};
-      if (t + off + 2 > dv.byteLength) return out;
-      const n = u16(t + off);
-      for (let i = 0; i < n; i++) {
-        const e = t + off + 2 + i * 12;
-        if (e + 12 > dv.byteLength) break;
-        const tag = u16(e), type = u16(e + 2), cnt = u32(e + 4);
-        const sz = (SIZE[type] || 1) * cnt;
-        const vo = sz <= 4 ? e + 8 : t + u32(e + 8);
-        if (vo + sz > dv.byteLength) continue;
-        if (type === 2) { let s = ""; for (let k = 0; k < cnt; k++) { const c = dv.getUint8(vo + k); if (!c) break; s += String.fromCharCode(c); } out[tag] = s.trim(); }
-        else if (type === 5 || type === 10) { const a = []; for (let k = 0; k < cnt; k++) { const d = u32(vo + k * 8 + 4); a.push(d ? u32(vo + k * 8) / d : 0); } out[tag] = a; }
-        else if (type === 3) out[tag] = u16(vo);
-        else if (type === 4) out[tag] = u32(vo);
-      }
-      return out;
-    }
-    const ifd0 = readIfd(u32(t + 4));
-    const exif = ifd0[0x8769] ? readIfd(ifd0[0x8769]) : {};
-    const gps = ifd0[0x8825] ? readIfd(ifd0[0x8825]) : {};
-    const res = { when: exif[0x9003] || exif[0x9004] || ifd0[0x0132] || "", camera: [ifd0[0x010F], ifd0[0x0110]].filter(Boolean).join(" ") };
-    const dms = (a) => (Array.isArray(a) && a.length >= 1 ? a[0] + (a[1] || 0) / 60 + (a[2] || 0) / 3600 : NaN);
-    let lat = dms(gps[2]), lon = dms(gps[4]);
-    if (/S/i.test(gps[1] || "")) lat = -lat;
-    if (/W/i.test(gps[3] || "")) lon = -lon;
-    if (isFinite(lat) && isFinite(lon) && (lat || lon)) { res.lat = lat; res.lon = lon; }
-    return res;
-  }
-  // "2024:05:12 06:31:10" → {y,m,d,time}; falls back to a date in the file name (IMG_20240512_…, 2024-05-12 …)
-  function exifDate(when, name) {
-    let m = String(when || "").match(/^(\d{4})[:\-/](\d{2})[:\-/](\d{2})[ T]?(\d{2}:\d{2}(?::\d{2})?)?/);
-    if (!m || +m[1] < 1990) m = String(name || "").match(/(20\d{2})[-_.]?([01]\d)[-_.]?([0-3]\d)(?:[-_ T]?([0-2]\d)[-_.:]?([0-5]\d)[-_.:]?([0-5]\d))?/);
-    if (!m) return null;
-    const y = +m[1], mo = +m[2], d = +m[3];
-    if (mo < 1 || mo > 12 || d < 1 || d > 31) return null;
-    const time = m[4] && m[4].includes(":") ? m[4] : m[4] ? `${m[4]}:${m[5]}:${m[6]}` : "";
-    return { y, m: mo, d, time };
-  }
-  const pad2 = (n) => String(n).padStart(2, "0");
-  const fmtDate = (d) => (d ? `${pad2(d.d)}/${pad2(d.m)}/${d.y}` : "");
-  const validLL = (lat, lon) => lat > 8 && lat < 38 && lon > 68 && lon < 98;
-
-  // Boundary polygons for the location lookup (same KML files as the map, see config.js → kmlLayers).
-  let boundaryIndex = null;
-  function loadBoundaries() {
-    if (boundaryIndex) return boundaryIndex;
-    boundaryIndex = Promise.all((CFG.kmlLayers || []).map((k) => fetch(k.url).then((r) => (r.ok ? r.text() : "")).catch(() => "")))
-      .then((texts) => texts.map((text) => {
-        if (!text) return [];
-        const doc = new DOMParser().parseFromString(text, "text/xml");
-        return [...doc.getElementsByTagName("Placemark")].map((pm) => {
-          const data = {};
-          pm.querySelectorAll("ExtendedData Data, ExtendedData SimpleData").forEach((d) => { data[String(d.getAttribute("name")).toUpperCase()] = (d.querySelector("value") || d).textContent.trim(); });
-          const polys = [...pm.getElementsByTagName("Polygon")].map((pg) => {
-            const ring = (el) => (el ? el.textContent.trim().split(/\s+/).map((x) => x.split(",").map(Number)).filter((a) => isFinite(a[0]) && isFinite(a[1])) : []);
-            return { outer: ring(pg.querySelector("outerBoundaryIs coordinates")), holes: [...pg.querySelectorAll("innerBoundaryIs coordinates")].map(ring) };
-          }).filter((p) => p.outer.length > 2);
-          const xs = polys.flatMap((p) => p.outer.map((c) => c[0])), ys = polys.flatMap((p) => p.outer.map((c) => c[1]));
-          return { data, polys, box: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)] };
-        }).filter((f) => f.polys.length);
-      }))
-      // finest layer first (most features), so a Compartment answer wins over a Beat / Section / Range one
-      .then((layers) => layers.filter((l) => l.length).sort((a, b) => b.length - a.length));
-    return boundaryIndex;
-  }
-  function ringHas(x, y, ring) {
-    let c = false;
-    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-      const [xi, yi] = ring[i], [xj, yj] = ring[j];
-      if (((yi > y) !== (yj > y)) && (x < (xj - xi) * (y - yi) / (yj - yi) + xi)) c = !c;
-    }
-    return c;
-  }
-  const BOUNDARY_FIELDS = { division: ["DIVISION"], range: ["RANGE"], section: ["SECTION"], beat: ["BEAT"], block: ["BLOCK"], compt: ["COMP_NEW", "COMPT_NO", "COMPT", "COMPARTMENT", "COMP_NO"] };
-  function lookupPlace(layers, lat, lon) {
-    const out = Object.fromEntries(Object.keys(BOUNDARY_FIELDS).map((k) => [k, ""]));
-    if (!validLL(lat, lon)) return out;
-    for (const layer of layers) {
-      const f = layer.find((f) => lon >= f.box[0] && lon <= f.box[2] && lat >= f.box[1] && lat <= f.box[3] &&
-        f.polys.some((p) => ringHas(lon, lat, p.outer) && !p.holes.some((h) => ringHas(lon, lat, h))));
-      if (!f) continue;
-      for (const [k, keys] of Object.entries(BOUNDARY_FIELDS)) {
-        if (out[k]) continue;
-        const key = keys.find((x) => f.data[x]);
-        if (key) out[k] = f.data[key];
-      }
-    }
-    return out;
-  }
-
-  // Columns written for each photo: [row field, sheet column]
-  function uploadColumns() {
-    const c = state.col, H = state.headers;
-    const find = (re) => H.find((h) => re.test(h));
-    return {
-      date: c.date, monthCode: find(/^month_?code$/i), month: c.month, year: c.year,
-      evid: c.evidence, tiger: c.tigerId, division: c.division, range: c.range, section: c.section, beat: c.beat,
-      block: c.block, compt: c.compt, location: find(/^location$/i), lat: c.lat, lon: c.lon, remarks: find(/^remarks?$/i),
-    };
-  }
-  const UP_COLS = [
-    ["date", "Date", "w-m"], ["lat", "Latitude", "w-m"], ["lon", "Longitude", "w-m"], ["tiger", "Tiger_ID", "w-m"], ["evid", "Tiger_evid", "w-m"],
-    ["division", "Division", "w-m"], ["range", "Range", "w-m"], ["section", "Section", "w-m"], ["beat", "Beat", "w-l"], ["block", "Block", "w-m"],
-    ["compt", "Compt_No", "w-s"], ["location", "Location", "w-l"], ["remarks", "Remarks", "w-l"],
-  ];
-
-  function sheetKeyCol() { return state.headers.find((h) => /^(sl_?no|s\.?\s?no|serial)/i.test(h)) || state.headers[0]; }
-  function fileKey(f) { return `${f.name}|${f.size}|${f.lastModified}`; }
-  function doneFiles() { try { return new Set(JSON.parse(localStorage.getItem(UP_DONE_KEY) || "[]")); } catch (e) { return new Set(); } }
-  function rememberDone(k) { try { const s = doneFiles(); s.add(k); localStorage.setItem(UP_DONE_KEY, JSON.stringify([...s].slice(-5000))); } catch (e) { /* ignore */ } }
-
-  async function pickFiles(list) {
-    if (up.busy) return;
-    if (!state.headers.length) { $("#upPickMsg").textContent = "The sheet has not loaded yet. Wait a moment and try again."; return; }
-    const files = [...list];
-    const jpgs = files.filter((f) => /\.jpe?g$/i.test(f.name) || f.type === "image/jpeg");
-    up.skipped = files.filter((f) => !jpgs.includes(f) && !/^\./.test(f.name) && !/^(thumbs\.db|desktop\.ini)$/i.test(f.name));
-    if (!jpgs.length) { $("#upPickMsg").textContent = files.length ? "No JPG photos were found in what you chose." : ""; return; }
-    $("#upPickMsg").textContent = `Reading ${jpgs.length} photos…`;
-    const layers = await loadBoundaries();
-    const already = doneFiles();
-    // existing records by date + place, to warn about photos that may already be in the sheet
-    const seen = new Map();
-    state.records.forEach((r) => { const d = parseDate(r.dateText); if (d && r.hasCoord) seen.set(`${d.y}-${d.m}-${d.d}|${r.lat.toFixed(4)}|${r.lon.toFixed(4)}`, r.raw[sheetKeyCol()] || "?"); });
-    const rows = [];
-    for (let i = 0; i < jpgs.length; i++) {
-      const f = jpgs[i];
-      let ex = {};
-      try { ex = await readExif(f); } catch (e) { /* unreadable → treat as no EXIF */ }
-      const d = exifDate(ex.when, f.name);
-      const lat = ex.lat, lon = ex.lon;
-      const row = {
-        file: f, name: f.webkitRelativePath || f.name, time: d ? d.time : "", key: fileKey(f),
-        v: { date: fmtDate(d), lat: isFinite(lat) ? lat.toFixed(5) : "", lon: isFinite(lon) ? lon.toFixed(5) : "", tiger: "", evid: "CT_image", location: "", remarks: "" },
-        sel: true, saved: "", err: "",
-      };
-      Object.assign(row.v, lookupPlace(layers, lat, lon));
-      if (already.has(row.key)) row.note = "Already uploaded from this computer";
-      else if (d && isFinite(lat)) { const k = seen.get(`${d.y}-${d.m}-${d.d}|${lat.toFixed(4)}|${lon.toFixed(4)}`); if (k) row.note = `Same date & place as record #${k}`; }
-      if (row.note || !rowReady(row).ok) row.sel = false;
-      rows.push(row);
-      if (i % 20 === 19) $("#upPickMsg").textContent = `Reading photos… ${i + 1} of ${jpgs.length}`;
-    }
-    rows.sort((a, b) => sortVal(a) - sortVal(b) || natural(a.name, b.name));
-    up.rows = rows;
-    $("#upPickMsg").textContent = `${rows.length} photos read.`;
-    $("#upTigerList").innerHTML = uniq(state.records.map((r) => r.tigerId)).sort(natural).map((x) => `<option value="${esc(x)}">`).join("");
-    $("#upStep2").hidden = false; $("#upStep3").hidden = false;
-    $("#upMsg").textContent = ""; $("#upMsg").className = "small"; document.querySelector(".up-bar").hidden = true;
-    renderUpload();
-    makeThumbs(rows);
-  }
-  function sortVal(r) { const d = parseDate(r.v.date); return d ? d.y * 1e10 + d.m * 1e8 + d.d * 1e6 + Number((r.time || "").replace(/\D/g, "").padEnd(6, "0").slice(0, 6)) : 9e15; }
-  function rowReady(r) {
-    const d = parseDate(r.v.date), lat = parseFloat(r.v.lat), lon = parseFloat(r.v.lon);
-    if (!d) return { ok: false, why: "No date – type it (dd/mm/yyyy)" };
-    if (!r.v.lat && !r.v.lon) return { ok: false, why: "No GPS – type Latitude/Longitude" };
-    if (!validLL(lat, lon)) return { ok: false, why: "Latitude/Longitude look wrong" };
-    return { ok: true };
-  }
-  function statusHtml(r) {
-    if (r.saved) return `<span class="up-st ok">✔ Saved #${esc(r.saved)}</span>`;
-    if (r.err) return `<span class="up-st err">✖ ${esc(r.err)}</span>`;
-    const st = rowReady(r);
-    if (!st.ok) return `<span class="up-st err">${esc(st.why)}</span>`;
-    const outside = !r.v.range && !r.v.compt ? `<span class="up-st warn">Outside ATR boundary maps</span><br>` : "";
-    return outside + (r.note ? `<span class="up-st warn">⚠ ${esc(r.note)}</span>` : `<span class="up-st ok">Ready</span>`);
-  }
-  function rowHtml(r, i) {
-    const st = rowReady(r);
-    const bad = (k) => (!st.ok && ((k === "date" && !parseDate(r.v.date)) || ((k === "lat" || k === "lon") && /GPS|Latitude/.test(st.why))) ? " bad" : "");
-    return `<tr data-r="${i}" class="${r.saved ? "done" : ""}${r.sel || r.saved ? "" : " off"}">
-      <td><input type="checkbox" data-sel ${r.sel ? "checked" : ""} ${r.saved ? "disabled" : ""}></td>
-      <td><img class="uth" alt="" data-thumb="${i}" ${r.thumb ? `src="${r.thumb}"` : ""}></td>
-      <td><div class="fname" title="${esc(r.name)}">${esc(r.file.name)}</div><div class="muted">${esc(r.time)}</div></td>
-      <td><select data-k="side" ${r.saved ? "disabled" : ""}>${["", "Left", "Right"].map((o) => `<option value="${o}" ${r.v.side === o ? "selected" : ""}>${o || "–"}</option>`).join("")}</select></td>
-      ${UP_COLS.map(([k, , w]) => `<td><input type="text" class="${w}${bad(k)}" data-k="${k}" value="${esc(r.v[k] || "")}" ${r.saved ? "readonly" : ""}></td>`).join("")}
-      <td>${statusHtml(r)}</td></tr>`;
-  }
-  function renderUpload() {
-    const rows = up.rows;
-    $("#upTable").innerHTML = `<table class="data"><thead><tr><th><input type="checkbox" id="upAll" title="Tick / untick all"></th><th>Photo</th><th>File / time</th><th title="Which side of the tiger is seen (for identification)">Side</th>${UP_COLS.map(([, h]) => `<th>${h}</th>`).join("")}<th>Status</th></tr></thead>
-      <tbody>${rows.map(rowHtml).join("")}</tbody></table>`;
-    $("#upSkipped").innerHTML = up.skipped.length ? `<p>Not photos (JPG), skipped: ${up.skipped.slice(0, 30).map((f) => esc(f.webkitRelativePath || f.name)).join(", ")}${up.skipped.length > 30 ? ` … and ${up.skipped.length - 30} more` : ""}</p>` : "";
-    updateUploadSummary();
-  }
-  function refreshRow(i) {
-    const tr = $(`#upTable tr[data-r="${i}"]`); if (!tr) return;
-    const tmp = document.createElement("tbody"); tmp.innerHTML = rowHtml(up.rows[i], i);
-    tr.replaceWith(tmp.firstElementChild);
-  }
-  function updateUploadSummary() {
-    const rows = up.rows;
-    const saved = rows.filter((r) => r.saved).length;
-    const todo = rows.filter((r) => r.sel && !r.saved && rowReady(r).ok).length;
-    const need = rows.filter((r) => !r.saved && !rowReady(r).ok).length;
-    const warn = rows.filter((r) => !r.saved && r.note).length;
-    $("#upSummary").textContent = `· ${rows.length} photos · ${todo} ticked and ready` + (need ? ` · ${need} need date or GPS` : "") + (warn ? ` · ${warn} may already be in the sheet (not ticked)` : "") + (saved ? ` · ${saved} saved` : "");
-    $("#upSaveBtn").textContent = `💾 Save ${todo} photo${todo === 1 ? "" : "s"} to the sheet`;
-    $("#upSaveBtn").disabled = !todo || up.busy;
-  }
-  async function makeThumbs(rows) {
-    for (let i = 0; i < rows.length; i++) {
-      if (up.rows !== rows) return; // a new folder was chosen
-      try { rows[i].thumb = await resizeToDataUrl(rows[i].file, 160); } catch (e) { continue; }
-      const im = $(`#upTable img[data-thumb="${i}"]`); if (im) im.src = rows[i].thumb;
-    }
-  }
-  async function onUploadEdit(e) {
-    const tr = e.target.closest("tr[data-r]"); if (!tr) return;
-    const i = +tr.dataset.r, r = up.rows[i]; if (!r || r.saved) return;
-    if (e.target.matches("[data-sel]")) { r.sel = e.target.checked; tr.classList.toggle("off", !r.sel); updateUploadSummary(); return; }
-    const k = e.target.dataset.k; if (!k) return;
-    const wasReady = rowReady(r).ok;
-    r.v[k] = e.target.value.trim(); r.err = "";
-    if (k === "date") { const d = parseDate(r.v.date); if (d) r.v.date = fmtDate(d); }
-    if (k === "lat" || k === "lon") Object.assign(r.v, lookupPlace(await loadBoundaries(), parseFloat(r.v.lat), parseFloat(r.v.lon)));
-    if (!wasReady && rowReady(r).ok && !r.note) r.sel = true;
-    refreshRow(i); updateUploadSummary();
-  }
-  async function useGpsForMissing() {
-    const lat = parseCoord($("#upLat").value), lon = parseCoord($("#upLon").value);
-    if (!validLL(lat, lon)) { alertUp("Type a Latitude (about 16.x) and Longitude (about 78.x or 79.x) first.", true); return; }
-    const layers = await loadBoundaries();
-    let n = 0;
-    up.rows.forEach((r) => {
-      if (r.saved || (r.v.lat && r.v.lon)) return;
-      r.v.lat = lat.toFixed(5); r.v.lon = lon.toFixed(5); Object.assign(r.v, lookupPlace(layers, lat, lon));
-      if (rowReady(r).ok && !r.note) r.sel = true; n++;
-    });
-    renderUpload();
-    alertUp(n ? `Location set for ${n} photo${n === 1 ? "" : "s"} with no GPS.` : "Every photo already has a location.", false);
-  }
-  function fillAll() {
-    const vals = { evid: $("#upAllEvid").value.trim(), tiger: $("#upAllTiger").value.trim(), location: $("#upAllLoc").value.trim(), remarks: $("#upAllRem").value.trim() };
-    let n = 0;
-    up.rows.forEach((r) => { if (!r.sel || r.saved) return; Object.entries(vals).forEach(([k, v]) => { if (v) r.v[k] = v; }); n++; });
-    renderUpload();
-    alertUp(n ? `Filled for ${n} ticked photo${n === 1 ? "" : "s"}.` : "Tick some photos first.", !n);
-  }
-  function alertUp(t, bad) { const m = $("#upMsg"); m.textContent = t; m.className = "small " + (bad ? "err" : "ok"); }
-
-  async function saveUploads() {
-    if (up.busy) return;
-    // oldest first, so the new Sl_No numbers follow the photo dates
-    const todo = up.rows.map((r, i) => [r, i]).filter(([r]) => r.sel && !r.saved && rowReady(r).ok).sort((a, b) => sortVal(a[0]) - sortVal(b[0]));
-    if (!todo.length) return;
-    const C = uploadColumns();
-    const identify = $("#upIdentify").checked;
-    up.busy = true; up.stop = false;
-    $("#upSaveBtn").disabled = true; $("#upStopBtn").hidden = false;
-    const bar = document.querySelector(".up-bar"); bar.hidden = false;
-    let ok = 0, fail = 0;
-    for (let n = 0; n < todo.length; n++) {
-      if (up.stop) break;
-      const [r, i] = todo[n];
-      $("#upBar").style.width = Math.round((n / todo.length) * 100) + "%";
-      alertUp(`Saving photo ${n + 1} of ${todo.length}… (${r.file.name})`, false);
-      const d = parseDate(r.v.date);
-      const v = { ...r.v, date: fmtDate(d), monthCode: String(d.m), month: MONTHS[d.m - 1], year: String(d.y),
-        lat: parseFloat(r.v.lat).toFixed(5), lon: parseFloat(r.v.lon).toFixed(5) };
-      const values = {};
-      Object.entries(C).forEach(([k, h]) => { if (h && v[k] != null) values[h] = String(v[k]); });
-      try {
-        const data = await resizeToDataUrl(r.file, 2000);
-        const out = await api("add", { values, photo: { data: data.split(",")[1], mime: "image/jpeg" }, identify: identify, side: r.v.side || "" });
-        if (!out.ok) throw new Error(out.error || "Not saved");
-        r.saved = out.key; r.err = ""; r.sel = false; ok++;
-        rememberDone(r.key);
-        state.rawRows.push(Object.assign(Object.fromEntries(state.headers.map((h) => [h, ""])), out.values || values, { [sheetKeyCol()]: out.key }));
-      } catch (err) {
-        r.err = err.message || "Not saved"; fail++;
-        if (document.body.classList.contains("locked")) { up.stop = true; }
-      }
-      refreshRow(i); updateUploadSummary();
-    }
-    $("#upBar").style.width = "100%";
-    up.busy = false; $("#upStopBtn").hidden = true; updateUploadSummary();
-    if (ok) ingest(state.headers, state.rawRows);
-    const left = todo.length - ok - fail;
-    alertUp(`Finished: ${ok} photo${ok === 1 ? "" : "s"} saved to the sheet` + (fail ? `, ${fail} failed (see red Status, then press Save again to retry)` : "") + (left ? `, ${left} not done (stopped)` : "") + ".", !!fail && !ok);
-    if (ok) toast(`${ok} new record${ok === 1 ? "" : "s"} added from photos.`);
-    if (ok && identify) loadIdResults();
-  }
-
   // Results of the tiger identification link (sheet tab ID_Queue, written by the ID server)
   const ID_CLASS = { "Auto-identified": "ok", "Confirmed by biologist": "ok", "New tiger": "ok", "Rejected": "err", "Error": "err", "Removed": "err" };
   async function loadIdResults() {
@@ -1577,29 +1074,14 @@
       box.innerHTML = `<p class="small err">${esc(err.message || "Could not load")}. If this keeps happening, the Apps Script may need the new version deployed (README → Automatic tiger identification).</p>`;
     }
   }
-  function wireUpload() {
-    ["#upFolder", "#upFiles"].forEach((s) => $(s).addEventListener("change", (e) => { pickFiles(e.target.files); e.target.value = ""; }));
-    $("#upTable").addEventListener("change", onUploadEdit);
-    $("#upTable").addEventListener("click", (e) => {
-      if (e.target.id === "upAll") { const on = e.target.checked; up.rows.forEach((r) => { if (!r.saved && rowReady(r).ok) r.sel = on; }); renderUpload(); $("#upAll").checked = on; return; }
-      const im = e.target.closest("img.uth");
-      if (im) { const r = up.rows[+im.dataset.thumb]; if (!r) return; const lb = $("#lightbox"); const url = URL.createObjectURL(r.file); lb.querySelector("img").src = url; lb.querySelector(".lb-open").href = url; lb.hidden = false; }
-    });
-    $("#upGpsBtn").addEventListener("click", useGpsForMissing);
-    $("#upFillBtn").addEventListener("click", fillAll);
-    $("#upSaveBtn").addEventListener("click", saveUploads);
-    $("#idRefresh").addEventListener("click", loadIdResults);
-    $("#upStopBtn").addEventListener("click", () => { up.stop = true; alertUp("Stopping after this photo…", false); });
-    window.addEventListener("beforeunload", (e) => { if (up.busy) { e.preventDefault(); e.returnValue = ""; } });
-  }
 
   // ---------- UI wiring ----------
   function switchView(v) {
     if (v !== "map" && $("#view-map").classList.contains("map-full")) { if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); setMapFull(false); }
     document.querySelectorAll(".menu[data-view]").forEach((t) => t.classList.toggle("active", t.dataset.view === v));
     document.querySelectorAll(".view").forEach((s) => s.classList.toggle("active", s.id === "view-" + v));
-    document.body.classList.toggle("on-upload", v === "upload");
-    if (v === "upload" && !document.body.classList.contains("locked") && !state.idLoaded) { state.idLoaded = true; loadIdResults(); }
+    document.body.classList.toggle("on-idresults", v === "idresults");
+    if (v === "idresults" && !document.body.classList.contains("locked") && !state.idLoaded) { state.idLoaded = true; loadIdResults(); }
     setTimeout(() => { map && map.invalidateSize(); mini && mini.invalidateSize();
       if (v === "map" && state.fitMain && state.lastBounds) { state.fitMain = false; map.fitBounds(state.lastBounds, { maxZoom: 15 }); }
       if (v === "dashboard" && state.fitMini && state.lastBounds) { state.fitMini = false; mini.fitBounds(state.lastBounds, { maxZoom: 14 }); } Object.values(charts).forEach((c) => c.resize()); }, 60);
@@ -1633,10 +1115,10 @@
   document.addEventListener("DOMContentLoaded", () => {
     applyBranding();
     state.profileInfo = {};
-    wirePhotoModal(); wireBuilders(); wireEditor(); wireUpload();
+    wirePhotoModal(); wireBuilders(); wireEditor();
+    $("#idRefresh").addEventListener("click", loadIdResults);
     $("#loginForm").addEventListener("submit", doLogin);
-    if (IN_APP) { $("#loginRemember").checked = true; $("#loginRemember").closest("label").hidden = true; }
-    $("#logoutBtn").addEventListener("click", () => { showLogin.autoTried = true; signOut("You have signed out."); });
+    $("#logoutBtn").addEventListener("click", () => signOut("You have signed out."));
     initMaps();
     document.querySelectorAll(".menu[data-view]").forEach((t) => t.addEventListener("click", () => switchView(t.dataset.view)));
     document.querySelectorAll("[data-goto]").forEach((a) => a.addEventListener("click", (e) => { e.preventDefault(); switchView(a.dataset.goto); }));
@@ -1689,7 +1171,9 @@
       const a = Object.assign(document.createElement("a"), { href: img.dataset.url, target: "_blank", rel: "noopener", textContent: "📷 Open photo", className: "photo-link" });
       img.replaceWith(a);
     }, true);
-    load();
+    let msg = "";
+    try { msg = sessionStorage.getItem(MSG_KEY) || ""; sessionStorage.removeItem(MSG_KEY); } catch (e) { /* message only */ }
+    showLogin(msg);
   });
 
   window.__ATR = { state, parseCoord, parseDate, photoLinks, ingest };
