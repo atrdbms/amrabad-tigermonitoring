@@ -168,6 +168,7 @@ To remove a wrong photo, delete its row in the sheet and its file in the Drive f
    Type Tiger_ID, Location or Remarks per photo, or for all ticked photos with **Fill**.
    Photos that are missing a date or location, or that were already uploaded from the same device,
    are left unticked.
+   **✕** takes one photo off the list; **Cancel** clears them all without saving (photos already saved stay saved).
 4. Press **Save**. Each photo goes to the Drive folder *Tiger monitoring database_Images* and gets a
    new row in the sheet. Sl_No continues after the last number, oldest photo first.
 
