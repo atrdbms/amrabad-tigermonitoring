@@ -35,6 +35,7 @@
   // from the boundary KMLs, shows an editable preview, then saves each photo with the
   // existing Apps Script "add" action (one new row per photo, Sl_No = next number).
   const up = { rows: [], skipped: [], busy: false, stop: false };
+  const TWICE = "Same photo chosen twice";
   const UP_DONE_KEY = "atr_uploaded_files";
 
   // Minimal EXIF reader: DateTimeOriginal / DateTime and GPS latitude / longitude.
@@ -185,7 +186,7 @@
   // Block photos that are already saved (any device), or chosen twice now.
   async function markRepeats(rows) {
     const here = doneFiles(), first = new Set();
-    rows.forEach((r) => { if (!r.hash) return; if (first.has(r.hash)) r.dup = "Same photo chosen twice"; first.add(r.hash); });
+    rows.forEach((r) => { if (!r.hash) return; if (first.has(r.hash)) r.dup = TWICE; first.add(r.hash); });
     const ask = rows.filter((r) => r.hash && !r.dup);
     for (let i = 0; i < ask.length; i += 500) {
       const part = ask.slice(i, i + 500);
@@ -232,7 +233,7 @@
     rows.sort((a, b) => sortVal(a) - sortVal(b) || natural(a.name, b.name));
     up.rows = rows;
     $("#upPickMsg").textContent = `${rows.length} photos read.`;
-    $("#upStep2").hidden = false; $("#upStep3").hidden = false;
+    $("#upStep2").hidden = false; $("#upStep3").hidden = false; askCancel(false);
     $("#upMsg").textContent = ""; $("#upMsg").className = "small"; document.querySelector(".up-bar").hidden = true;
     renderUpload();
     makeThumbs(rows);
@@ -260,7 +261,7 @@
     const st = rowReady(r);
     const bad = (k) => (!st.ok && ((k === "date" && !parseDate(r.v.date)) || ((k === "lat" || k === "lon") && /GPS|Latitude/.test(st.why))) ? " bad" : "");
     return `<tr data-r="${i}" class="${r.saved ? "done" : ""}${r.sel || r.saved ? "" : " off"}">
-      <td><input type="checkbox" data-sel ${r.sel ? "checked" : ""} ${r.saved || r.dup ? "disabled" : ""}></td>
+      <td><input type="checkbox" data-sel ${r.sel ? "checked" : ""} ${r.saved || r.dup ? "disabled" : ""}>${r.saved ? "" : `<button type="button" class="up-x" data-remove title="Remove this photo from the list" aria-label="Remove ${esc(r.file.name)}">✕</button>`}</td>
       <td><img class="uth" alt="" data-thumb="${i}" ${r.thumb ? `src="${r.thumb}"` : ""}></td>
       <td><div class="fname" title="${esc(r.name)}">${esc(r.file.name)}</div><div class="muted">${esc(r.time)}</div></td>
       <td><select data-k="side" ${r.saved ? "disabled" : ""}>${["", "Left", "Right"].map((o) => `<option value="${o}" ${r.v.side === o ? "selected" : ""}>${o || "–"}</option>`).join("")}</select></td>
@@ -291,11 +292,38 @@
     $("#upSaveBtn").disabled = !todo || up.busy;
   }
   async function makeThumbs(rows) {
-    for (let i = 0; i < rows.length; i++) {
-      if (up.rows !== rows) return; // a new folder was chosen
-      try { rows[i].thumb = await resizeToDataUrl(rows[i].file, 160); } catch (e) { continue; }
-      const im = $(`#upTable img[data-thumb="${i}"]`); if (im) im.src = rows[i].thumb;
+    for (const r of [...rows]) {
+      if (up.rows !== rows) return; // cancelled, or a new folder was chosen
+      if (!rows.includes(r)) continue; // removed from the list
+      try { r.thumb = await resizeToDataUrl(r.file, 160); } catch (e) { continue; }
+      const im = up.rows === rows && $(`#upTable img[data-thumb="${rows.indexOf(r)}"]`); if (im) im.src = r.thumb;
     }
+  }
+  // Take one photo off the list, or cancel all of them. Nothing already saved (or kept on the phone) is touched.
+  function removeRow(i) {
+    if (up.busy) return;
+    const gone = up.rows[i]; if (!gone) return;
+    up.rows.splice(i, 1);
+    if (!up.rows.length) { clearAll("Cancelled. Nothing was saved."); return; }
+    // the other copy of a photo chosen twice can now be saved
+    const twin = up.rows.find((r) => r.hash && r.hash === gone.hash);
+    if (twin && twin.dup === TWICE && !gone.dup) { twin.dup = ""; twin.sel = rowReady(twin).ok; }
+    renderUpload();
+  }
+  function clearAll(msg) {
+    up.rows = []; up.skipped = [];
+    $("#upTable").innerHTML = ""; $("#upSkipped").innerHTML = "";
+    ["#upLat", "#upLon", "#upAllEvid", "#upAllTiger", "#upAllLoc", "#upAllRem"].forEach((s) => { $(s).value = ""; });
+    $("#upStep2").hidden = true; $("#upStep3").hidden = true;
+    $("#upPickMsg").textContent = msg;
+    window.scrollTo({ top: 0 });
+  }
+  function askCancel(on) { $("#upCancelBtn").hidden = on; $("#upCancelAsk").hidden = !on; }
+  function cancelAll() {
+    askCancel(false);
+    if (up.busy) return;
+    const sent = up.rows.filter((r) => r.saved && !r.queued).length, wait = up.rows.filter((r) => r.queued).length;
+    clearAll(!sent && !wait ? "Cancelled. Nothing was saved." : "List cleared." + (sent ? ` ${sent} already saved.` : "") + (wait ? ` ${wait} waiting on this phone will still upload.` : ""));
   }
   async function onUploadEdit(e) {
     const tr = e.target.closest("tr[data-r]"); if (!tr) return;
@@ -307,7 +335,8 @@
     if (k === "date") { const d = parseDate(r.v.date); if (d) r.v.date = fmtDate(d); }
     if (k === "lat" || k === "lon") Object.assign(r.v, lookupPlace(await loadBoundaries(), parseFloat(r.v.lat), parseFloat(r.v.lon)));
     if (!wasReady && rowReady(r).ok && !r.note) r.sel = true;
-    refreshRow(i); updateUploadSummary();
+    const at = up.rows.indexOf(r); if (at < 0) return; // removed meanwhile
+    refreshRow(at); updateUploadSummary();
   }
   async function useGpsForMissing() {
     const lat = parseCoord($("#upLat").value), lon = parseCoord($("#upLon").value);
@@ -339,7 +368,7 @@
     const C = uploadColumns();
     const identify = $("#upIdentify").checked;
     up.busy = true; up.stop = false;
-    $("#upSaveBtn").disabled = true; $("#upStopBtn").hidden = false;
+    $("#upSaveBtn").disabled = true; $("#upStopBtn").hidden = false; askCancel(false); $("#upCancelBtn").hidden = true;
     const bar = document.querySelector(".up-bar"); bar.hidden = false;
     let ok = 0, fail = 0, waiting = 0, repeats = 0;
     for (let n = 0; n < todo.length; n++) {
@@ -367,7 +396,7 @@
       refreshRow(i); updateUploadSummary();
     }
     $("#upBar").style.width = "100%";
-    up.busy = false; $("#upStopBtn").hidden = true; updateUploadSummary();
+    up.busy = false; $("#upStopBtn").hidden = true; $("#upCancelBtn").hidden = false; updateUploadSummary();
     const left = todo.length - ok - fail - repeats;
     alertUp(`Finished: ${ok - waiting} photo${ok - waiting === 1 ? "" : "s"} saved to the sheet` + (waiting ? `, ${waiting} kept on this phone (no internet) and will upload by themselves` : "") + (repeats ? `, ${repeats} already uploaded before (not saved again)` : "") + (fail ? `, ${fail} failed (see red Status, then press Save again to retry)` : "") + (left ? `, ${left} not done (stopped)` : "") + ".", !!fail && !ok);
   }
@@ -377,12 +406,17 @@
     $("#upTable").addEventListener("change", onUploadEdit);
     $("#upTable").addEventListener("click", (e) => {
       if (e.target.id === "upAll") { const on = e.target.checked; up.rows.forEach((r) => { if (!r.saved && rowReady(r).ok) r.sel = on; }); renderUpload(); $("#upAll").checked = on; return; }
+      const x = e.target.closest("[data-remove]");
+      if (x) { removeRow(+x.closest("tr").dataset.r); return; }
       const im = e.target.closest("img.uth");
       if (im) { const r = up.rows[+im.dataset.thumb]; if (!r) return; const lb = $("#lightbox"); const url = URL.createObjectURL(r.file); lb.querySelector("img").src = url; lb.querySelector(".lb-open").href = url; lb.hidden = false; }
     });
     $("#upGpsBtn").addEventListener("click", useGpsForMissing);
     $("#upFillBtn").addEventListener("click", fillAll);
     $("#upSaveBtn").addEventListener("click", saveUploads);
+    $("#upCancelBtn").addEventListener("click", () => askCancel(true));
+    $("#upCancelNo").addEventListener("click", () => askCancel(false));
+    $("#upCancelYes").addEventListener("click", cancelAll);
     $("#upStopBtn").addEventListener("click", () => { up.stop = true; alertUp("Stopping after this photo…", false); });
     window.addEventListener("beforeunload", (e) => { if (up.busy) { e.preventDefault(); e.returnValue = ""; } });
   }
