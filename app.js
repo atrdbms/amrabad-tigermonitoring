@@ -123,18 +123,37 @@
     unlock(s);
     setStatus("Loading data from Google Sheet…");
     try {
-      const out = await api("data");
+      const [out, idr] = await Promise.all([api("data"), api("idStatus").catch(() => ({}))]);
       if (!out.ok) throw new Error(out.error || "Could not load the data.");
       if (out.role && out.role !== s.role) { s.role = out.role; unlock(s); }
       const d = toObjects(out.rows);
       if (!d.rows.length) { setStatus("The sheet returned no rows.", true); return; }
       readProfiles(out.profiles);
+      stripesReview(d, idr.rows || []);
       ingest(d.headers, d.rows);
       renderProfiles();
     } catch (err) {
       if (document.body.classList.contains("locked")) return;
       setStatus("Could not load the sheet: " + err.message, true);
     }
+  }
+
+  // Photos sent to Tiger Stripes are reviewed there, so its latest result decides their review status
+  // (same rule as reviewFor_ in Code.gs). Other records keep what is in the sheet.
+  function stripesReview(d, results) {
+    state.stripesKeys = new Set();
+    const rc = findColumn(d.headers, CFG.columns.review); if (!rc) return;
+    const [bio, adm, done] = CFG.reviewStates, by = {};
+    results.forEach((q) => { // newest first
+      const k = String(q.Sl_No).trim(), s = String(q.Status).trim(); if (by[k]) return;
+      by[k] = /^waiting for admin$/i.test(s) || /administrator will decide/i.test(q.Detail || "") ? adm
+        : /^(waiting to send|received|waiting for biologist|uncertain|auto-identified)$/i.test(s) ? bio
+        : /^(confirmed by biologist|new tiger|rejected|removed)$/i.test(s) ? done : "-";
+    });
+    d.rows.forEach((r) => {
+      const k = String(r.Sl_No ?? "").trim(), v = by[k];
+      if (v && v !== "-") { r[rc] = v; state.stripesKeys.add(k); }
+    });
   }
 
   function ingest(headers, rows) {
@@ -685,6 +704,7 @@
       const v = r ? r.raw[h] ?? "" : "";
       if (h === col.review) {
         const cur = String(v).trim();
+        if (r && state.stripesKeys.has(String(r.raw.Sl_No).trim())) return `<label class="em-f">Review status (from Tiger Stripes)<input value="${esc(cur)}" readonly></label>`;
         return `<label class="em-f">Review status<select data-h="${esc(h)}">${["", ...uniq([...CFG.reviewStates, cur])].map((x) => `<option value="${esc(x)}" ${x === cur ? "selected" : ""}>${esc(x || "Not under review")}</option>`).join("")}</select></label>`;
       }
       const ro = h === keyCol;

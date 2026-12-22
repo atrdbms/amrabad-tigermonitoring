@@ -178,8 +178,11 @@ Every photo saved on **Tiger photo upload** starts as **Pending with biologist**
 adds that column by itself the first time the records are opened after deploying. The **Review** filter and the first column
 of the Records table show who each record is waiting for.
 
-- To move a record on, an *edit* account presses ✏ and chooses the next **Review status**: *Pending with biologist*, *Pending with admin* or *Reviewed*.
-- If the photo was sent for tiger identification and the biologist confirms the tiger in Tiger Stripes, it moves to *Pending with admin* by itself.
+- **Photos sent for tiger identification** follow Tiger Stripes, including photos sent before this feature: its *Review* queue is
+  *Pending with biologist*, its *2nd review* and *Disputes* are *Pending with admin*, and a final decision is *Reviewed*. Decide them
+  in Tiger Stripes; here the status is read-only. Results arrive every few minutes; press **Sync** to see them.
+- **Other records**: an *edit* account presses ✏ and chooses the **Review status**.
+- Photos uploaded directly in Tiger Stripes appear here only after they are identified, so they are not in the pending list.
 - Records with an empty `Review_Status` (everything from before this feature) are not under review.
 
 ## Tiger photo check
