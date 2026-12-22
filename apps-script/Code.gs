@@ -49,6 +49,7 @@ const TIGER_ID_COLUMN = 'Tiger_ID';              // filled from a final identifi
 const REVIEW_COLUMN = 'Review_Status';           // review of uploaded photos; the column is added by itself if it is missing
 const REVIEW_BIOLOGIST = 'Pending with biologist'; // every photo from the Tiger photo upload page starts here
 const REVIEW_ADMIN = 'Pending with admin';         // same words as reviewStates in config.js
+const REVIEW_DONE = 'Reviewed';
 const SESSION_HOURS = 12;                        // a sign-in lasts this long
 const UPLOAD_MAX_PER_DAY = 2000;                 // photos accepted per day from the Tiger photo upload page (all staff together)
 const UPLOAD_MAX_MB = 6;                         // largest photo accepted there (the page shrinks photos to about 1 MB)
@@ -184,16 +185,22 @@ function addReviewColumn_(sh) {
   if (last >= sh.getMaxColumns()) sh.insertColumnAfter(last);
   sh.getRange(1, last + 1).setValue(REVIEW_COLUMN).setFontWeight('bold');
 }
-/** The biologist has decided in the Tiger Stripes system: the record goes on to the admin. */
-function reviewToAdmin_(slNo) {
+/** Review status for a result of the Tiger Stripes system; '' = leave as it is. Same rule as stripesReview in app.js. */
+function reviewFor_(status, detail) {
+  const s = String(status || '').trim();
+  if (/^waiting for admin$/i.test(s) || /administrator will decide/i.test(detail || '')) return REVIEW_ADMIN;
+  if (/^(waiting to send|received|waiting for biologist|uncertain|auto-identified)$/i.test(s)) return REVIEW_BIOLOGIST;
+  return /^(confirmed by biologist|new tiger|rejected|removed)$/i.test(s) ? REVIEW_DONE : '';
+}
+function setReview_(slNo, want) {
+  if (!want) return;
   const sh = SpreadsheetApp.openById(SPREADSHEET_ID).getSheetByName(SHEET_NAME);
   const H = sheetHeaders_(sh), k = H.indexOf(KEY_COLUMN), rc = H.indexOf(REVIEW_COLUMN);
   if (k < 0 || rc < 0 || sh.getLastRow() < 2) return;
   const keys = sh.getRange(2, k + 1, sh.getLastRow() - 1, 1).getDisplayValues();
   for (let i = 0; i < keys.length; i++) {
     if (String(keys[i][0]).trim() !== String(slNo).trim()) continue;
-    const cell = sh.getRange(i + 2, rc + 1);
-    if (String(cell.getDisplayValue()).trim() === REVIEW_BIOLOGIST) cell.setValue(REVIEW_ADMIN);
+    sh.getRange(i + 2, rc + 1).setValue(want);
     return;
   }
 }
@@ -517,8 +524,7 @@ function idServer_(req) {
       const was = String(t.v[i][c.Sheet_Tiger_Set] || '').trim();
       const now = setRecordTiger_(t.v[i][c.Sl_No], was, req.final && req.tigerId ? String(req.tigerId) : '');
       if (now !== null) set('Sheet_Tiger_Set', now);
-      if (/^(confirmed by biologist|new tiger)$/i.test(String(req.status || '').trim()) &&
-          String(t.v[i][c.Status]).trim() !== String(req.status).trim()) reviewToAdmin_(t.v[i][c.Sl_No]);
+      setReview_(t.v[i][c.Sl_No], reviewFor_(req.status, req.detail));
       return { ok: true };
     } finally {
       lock.releaseLock();
@@ -570,6 +576,7 @@ function idExport_(req, qsh) {
   for (let i = keys.length - 1; i >= 0 && !like; i--) { const r = recs[keys[i]]; if (same(r, 'beat', req.beat) && same(r, 'range', req.range)) like = r; }
   if (like) ['division', 'section', 'block'].forEach(function (k) { if (C[k] && like[C[k]]) v[C[k]] = like[C[k]]; });
 
+  v[REVIEW_COLUMN] = reviewFor_(req.status, req.detail);
   const add = { action: 'add', values: v };
   if (req.photo) add.photo = { data: req.photo, mime: 'image/jpeg' };
   const out = writeRecord_(add, { username: 'tiger-stripes' });
