@@ -74,14 +74,20 @@ window.ATR_CONFIG = {
     photo:    ["photo_URL", "Photo URL", "Photo Link", "Image URL", "Photo", "Photos", "Photo Link", "Photo URL", "Image", "Image Link", "Image URL", "Photograph", "Picture"],
     photoName: ["Photo", "Photo Name", "Image Name"],
     evidence: ["Tiger_evid", "Tiger Evidence", "Evidence", "Evidence Type"],
+    review:   ["Review_Status", "Review Status", "Review"],
     date:     ["Date", "Date of Capture", "Capture Date", "Observation Date", "Date of Observation", "Timestamp"],
   },
 
   // Filters shown in the filter bar, in this order.
-  filterOrder: ["year", "month", "division", "range", "section", "beat", "compt", "tigerId"],
+  filterOrder: ["year", "month", "division", "range", "section", "beat", "compt", "tigerId", "review"],
 
   labels: {
     year: "Year", month: "Month", tigerId: "Tiger ID", division: "Division",
     range: "Range", section: "Section", beat: "Beat", block: "Block", compt: "Compt. No",
+    review: "Review",
   },
+
+  // Review of uploaded photos (column Review_Status, added to the sheet by apps-script/Code.gs).
+  // New uploads start as the first one. The two "Pending" names must match those in Code.gs.
+  reviewStates: ["Pending with biologist", "Pending with admin", "Reviewed"],
 };
