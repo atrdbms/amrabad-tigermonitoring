@@ -165,6 +165,36 @@
   ];
 
   function fileKey(f) { return `${f.name}|${f.size}|${f.lastModified}`; }
+  // The same photo is recognised by its picture data only (SHA-256 without EXIF and other information blocks), so a
+  // renamed copy counts as the same photo. Must match photoHash_ in apps-script/Code.gs.
+  async function photoHash(file) {
+    const b = new Uint8Array(await file.arrayBuffer());
+    const parts = []; let p = 2, ok = b[0] === 0xFF && b[1] === 0xD8;
+    while (ok && p + 4 <= b.length) {
+      if (b[p] !== 0xFF) { ok = false; break; }
+      const m = b[p + 1];
+      if (m === 0xFF) { p++; continue; }
+      if (m === 0xDA) { parts.push(b.subarray(p)); break; }
+      const next = p + 2 + b[p + 2] * 256 + b[p + 3];
+      if (!(m >= 0xE0 && m <= 0xEF) && m !== 0xFE) parts.push(b.subarray(p, next));
+      p = next;
+    }
+    const data = ok && parts.length ? await new Blob(parts).arrayBuffer() : b;
+    return [...new Uint8Array(await crypto.subtle.digest("SHA-256", data))].map((x) => x.toString(16).padStart(2, "0")).join("");
+  }
+  // Block photos that are already saved (any device), or chosen twice now.
+  async function markRepeats(rows) {
+    const here = doneFiles(), first = new Set();
+    rows.forEach((r) => { if (!r.hash) return; if (first.has(r.hash)) r.dup = "Same photo chosen twice"; first.add(r.hash); });
+    const ask = rows.filter((r) => r.hash && !r.dup);
+    for (let i = 0; i < ask.length; i += 500) {
+      const part = ask.slice(i, i + 500);
+      let known = null;
+      try { known = (await api("photoKnown", { hashes: part.map((r) => r.hash) })).known || null; } catch (e) { /* offline: the service checks again when the photo arrives */ }
+      part.forEach((r, k) => { if (known ? known[k] : here.has(r.hash)) r.dup = "Already uploaded"; });
+    }
+    rows.forEach((r) => { if (r.dup) r.sel = false; });
+  }
   function doneFiles() { try { return new Set(JSON.parse(localStorage.getItem(UP_DONE_KEY) || "[]")); } catch (e) { return new Set(); } }
   function rememberDone(k) { try { const s = doneFiles(); s.add(k); localStorage.setItem(UP_DONE_KEY, JSON.stringify([...s].slice(-5000))); } catch (e) { /* ignore */ } }
 
@@ -183,10 +213,12 @@
       const f = jpgs[i];
       let ex = {};
       try { ex = await readExif(f); } catch (e) { /* unreadable → treat as no EXIF */ }
+      let hash = "";
+      try { hash = await photoHash(f); } catch (e) { /* the service still checks the photo it receives */ }
       const d = exifDate(ex.when, f.name);
       const lat = ex.lat, lon = ex.lon;
       const row = {
-        file: f, name: f.webkitRelativePath || f.name, time: d ? d.time : "", key: fileKey(f),
+        file: f, name: f.webkitRelativePath || f.name, time: d ? d.time : "", key: fileKey(f), hash,
         v: { date: fmtDate(d), lat: isFinite(lat) ? lat.toFixed(5) : "", lon: isFinite(lon) ? lon.toFixed(5) : "", tiger: "", evid: "CT_image", location: "", remarks: "" },
         sel: true, saved: "", err: "",
       };
@@ -196,6 +228,7 @@
       rows.push(row);
       if (i % 20 === 19) $("#upPickMsg").textContent = `Reading photos… ${i + 1} of ${jpgs.length}`;
     }
+    await markRepeats(rows);
     rows.sort((a, b) => sortVal(a) - sortVal(b) || natural(a.name, b.name));
     up.rows = rows;
     $("#upPickMsg").textContent = `${rows.length} photos read.`;
@@ -206,6 +239,7 @@
   }
   function sortVal(r) { const d = parseDate(r.v.date); return d ? d.y * 1e10 + d.m * 1e8 + d.d * 1e6 + Number((r.time || "").replace(/\D/g, "").padEnd(6, "0").slice(0, 6)) : 9e15; }
   function rowReady(r) {
+    if (r.dup) return { ok: false, why: r.dup };
     const d = parseDate(r.v.date), lat = parseFloat(r.v.lat), lon = parseFloat(r.v.lon);
     if (!d) return { ok: false, why: "No date – type it (dd/mm/yyyy)" };
     if (!r.v.lat && !r.v.lon) return { ok: false, why: "No GPS – type Latitude/Longitude" };
@@ -216,6 +250,7 @@
     if (r.queued) return `<span class="up-st warn">⬆ Kept on this phone, uploads when online</span>`;
     if (r.saved) return `<span class="up-st ok">✔ Saved</span>`;
     if (r.err) return `<span class="up-st err">✖ ${esc(r.err)}</span>`;
+    if (r.dup) return `<span class="up-st warn">⛔ ${esc(r.dup)}, will not be saved again</span>`;
     const st = rowReady(r);
     if (!st.ok) return `<span class="up-st err">${esc(st.why)}</span>`;
     const outside = !r.v.range && !r.v.compt ? `<span class="up-st warn">Outside ATR boundary maps</span><br>` : "";
@@ -225,7 +260,7 @@
     const st = rowReady(r);
     const bad = (k) => (!st.ok && ((k === "date" && !parseDate(r.v.date)) || ((k === "lat" || k === "lon") && /GPS|Latitude/.test(st.why))) ? " bad" : "");
     return `<tr data-r="${i}" class="${r.saved ? "done" : ""}${r.sel || r.saved ? "" : " off"}">
-      <td><input type="checkbox" data-sel ${r.sel ? "checked" : ""} ${r.saved ? "disabled" : ""}></td>
+      <td><input type="checkbox" data-sel ${r.sel ? "checked" : ""} ${r.saved || r.dup ? "disabled" : ""}></td>
       <td><img class="uth" alt="" data-thumb="${i}" ${r.thumb ? `src="${r.thumb}"` : ""}></td>
       <td><div class="fname" title="${esc(r.name)}">${esc(r.file.name)}</div><div class="muted">${esc(r.time)}</div></td>
       <td><select data-k="side" ${r.saved ? "disabled" : ""}>${["", "Left", "Right"].map((o) => `<option value="${o}" ${r.v.side === o ? "selected" : ""}>${o || "–"}</option>`).join("")}</select></td>
@@ -248,9 +283,10 @@
     const rows = up.rows;
     const saved = rows.filter((r) => r.saved).length;
     const todo = rows.filter((r) => r.sel && !r.saved && rowReady(r).ok).length;
-    const need = rows.filter((r) => !r.saved && !rowReady(r).ok).length;
-    const warn = rows.filter((r) => !r.saved && r.note).length;
-    $("#upSummary").textContent = `· ${rows.length} photos · ${todo} ticked and ready` + (need ? ` · ${need} need date or GPS` : "") + (warn ? ` · ${warn} already uploaded from this device (not ticked)` : "") + (saved ? ` · ${saved} saved` : "");
+    const need = rows.filter((r) => !r.saved && !r.dup && !rowReady(r).ok).length;
+    const dup = rows.filter((r) => r.dup).length;
+    const warn = rows.filter((r) => !r.saved && !r.dup && r.note).length;
+    $("#upSummary").textContent = `· ${rows.length} photos · ${todo} ticked and ready` + (need ? ` · ${need} need date or GPS` : "") + (dup ? ` · ${dup} already uploaded` : "") + (warn ? ` · ${warn} already uploaded from this device (not ticked)` : "") + (saved ? ` · ${saved} saved` : "");
     $("#upSaveBtn").textContent = `💾 Save ${todo} photo${todo === 1 ? "" : "s"} to the sheet`;
     $("#upSaveBtn").disabled = !todo || up.busy;
   }
@@ -305,7 +341,7 @@
     up.busy = true; up.stop = false;
     $("#upSaveBtn").disabled = true; $("#upStopBtn").hidden = false;
     const bar = document.querySelector(".up-bar"); bar.hidden = false;
-    let ok = 0, fail = 0, waiting = 0;
+    let ok = 0, fail = 0, waiting = 0, repeats = 0;
     for (let n = 0; n < todo.length; n++) {
       if (up.stop) break;
       const [r, i] = todo[n];
@@ -318,8 +354,10 @@
       Object.entries(C).forEach(([k, h]) => { if (h && v[k] != null) values[h] = String(v[k]); });
       try {
         const data = await resizeToDataUrl(r.file, 2000);
-        const out = await api("add", { values, photo: { data: data.split(",")[1], mime: "image/jpeg" }, identify: identify, side: r.v.side || "" });
+        const out = await api("add", { values, photo: { data: data.split(",")[1], mime: "image/jpeg" }, identify: identify, side: r.v.side || "", hash: r.hash });
         if (!out.ok) throw new Error(out.error || "Not saved");
+        if (r.hash) rememberDone(r.hash);
+        if (out.duplicate) { r.dup = "Already uploaded"; r.sel = false; repeats++; refreshRow(i); continue; }
         r.saved = true; r.queued = !!out.queued && out.offline === true; r.err = ""; r.sel = false; ok++;
         if (r.queued) waiting++;
         rememberDone(r.key);
@@ -330,8 +368,8 @@
     }
     $("#upBar").style.width = "100%";
     up.busy = false; $("#upStopBtn").hidden = true; updateUploadSummary();
-    const left = todo.length - ok - fail;
-    alertUp(`Finished: ${ok - waiting} photo${ok - waiting === 1 ? "" : "s"} saved to the sheet` + (waiting ? `, ${waiting} kept on this phone (no internet) and will upload by themselves` : "") + (fail ? `, ${fail} failed (see red Status, then press Save again to retry)` : "") + (left ? `, ${left} not done (stopped)` : "") + ".", !!fail && !ok);
+    const left = todo.length - ok - fail - repeats;
+    alertUp(`Finished: ${ok - waiting} photo${ok - waiting === 1 ? "" : "s"} saved to the sheet` + (waiting ? `, ${waiting} kept on this phone (no internet) and will upload by themselves` : "") + (repeats ? `, ${repeats} already uploaded before (not saved again)` : "") + (fail ? `, ${fail} failed (see red Status, then press Save again to retry)` : "") + (left ? `, ${left} not done (stopped)` : "") + ".", !!fail && !ok);
   }
 
   function wireUpload() {
