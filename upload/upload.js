@@ -37,7 +37,7 @@
   const up = { rows: [], skipped: [], busy: false, stop: false };
   const TWICE = "Same photo chosen twice";
   const LIMITS = Object.assign({ tigerMin: 0.5, blurAsk: 55, blurRefuse: 100 }, CFG.photoCheck);
-  const NOT_TIGER = "It is not a Tiger photo, please upload correct photo", BLURRED = "This photo is blurred, please upload a clear photo";
+  const NOT_TIGER = "It is not a correct / Tiger photo, please upload correct photo", BLURRED = "This photo is blurred, please upload a clear photo";
   const UP_DONE_KEY = "atr_uploaded_files";
 
   // Minimal EXIF reader: DateTimeOriginal / DateTime and GPS latitude / longitude.

@@ -182,7 +182,7 @@ sent to any outside service. The check (about 8 MB) is downloaded the first time
 | Clear tiger | Accepted |
 | Tiger partly blurred, stripes still visible | Staff are asked: "This photo is blurred. Take it or not?" |
 | Too blurred | Refused: "This photo is blurred, please upload a clear photo" |
-| No tiger seen (other animals, people, empty forest, pugmarks, scat) | Refused: "It is not a Tiger photo, please upload correct photo" |
+| No tiger seen (other animals, people, empty forest, pugmarks, scat) | Refused: "It is not a correct / Tiger photo, please upload correct photo" |
 
 If the check cannot start (for example no internet the first time), nothing can be saved until **Try again** works.
 The limits are in `config.js` → `photoCheck`. The check guides staff on this page; it is not a security control.
