@@ -1,56 +1,20 @@
 /* Amrabad Tiger Reserve – Tiger photo upload
- * Opened from its own icon on the ATR-DBMS main window. Staff sign in here with an account that may upload
- * (role "upload" or "edit" in the Users tab). The sign-in given to this page can only add photos: the
- * service (apps-script/Code.gs) refuses to send it any tiger record. */
+ * Opened from its own icon on the ATR-DBMS main window, after the ATR-DBMS login. It has no password of its
+ * own: the service (apps-script/Code.gs) lets this page add photos only and never sends it any tiger record. */
 (function () {
   "use strict";
   const CFG = window.ATR_CONFIG, API = CFG.apiUrl;
-  const { MONTHS, $, esc, natural, findColumn, parseCoord, parseDate, resizeToDataUrl, postPrivate } = window.ATR_SHARED;
+  const { MONTHS, $, esc, natural, findColumn, parseCoord, parseDate, resizeToDataUrl } = window.ATR_SHARED;
 
-  // ---------- sign-in (upload only) ----------
-  // Kept on this device so photos can be added without internet; the ATR-DBMS app sends them later with the
-  // same sign-in. The service gives it 60 days and this page asks again after 30, so photos waiting on a
-  // phone always have at least 30 days to go through.
-  const KEY = "atr_upload_session", KEEP_MS = 30 * 864e5;
-  let sess = null, info = null;
-  function readSession() {
-    try { const s = JSON.parse(localStorage.getItem(KEY) || "null"); return s && s.token && s.scope === "upload" && s.exp - Date.now() > KEEP_MS ? s : null; } catch (e) { return null; }
-  }
+  let info = null;
   // Normal fetch, so the Android app keeps a photo that could not be sent and uploads it later.
   async function api(action, extra = {}) {
     const res = await fetch(API, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" },
-      body: JSON.stringify(Object.assign({ action, token: sess && sess.token }, extra)) });
+      body: JSON.stringify(Object.assign({ action, scope: "upload" }, extra)) });
     const out = await res.json();
-    if (out.auth) { signOut(out.error); throw new Error(out.error || "Please sign in again."); }
+    // only an older service asks this page to sign in
+    if (out.auth) throw new Error("Photo upload is not switched on yet. The Google script needs its new version (see README → Tiger photo upload).");
     return out;
-  }
-  function signOut(msg) {
-    sess = null; info = null;
-    try { localStorage.removeItem(KEY); } catch (e) { /* storage blocked */ }
-    document.body.classList.add("locked");
-    $("#loginPass").value = ""; $("#loginMsg").textContent = msg || ""; $("#loginMsg").className = msg ? "small err" : "small";
-  }
-  async function doLogin(ev) {
-    ev.preventDefault();
-    const msg = $("#loginMsg");
-    $("#loginBtn").disabled = true; msg.className = "small"; msg.textContent = "Signing in…";
-    try {
-      const out = await postPrivate(API, { action: "login", scope: "upload", username: $("#loginUser").value.trim(), password: $("#loginPass").value });
-      if (!out.ok) throw new Error(out.error || "Sign-in failed.");
-      // An older service ignores "scope" and would give a sign-in that can read everything: do not keep it.
-      if (out.scope !== "upload") throw new Error("Photo upload is not switched on yet. The Google script needs its new version (see README → Tiger photo upload).");
-      sess = { token: out.token, user: out.user, scope: out.scope, exp: out.exp };
-      try { localStorage.setItem(KEY, JSON.stringify(sess)); } catch (e) { /* this visit only */ }
-      $("#loginPass").value = ""; msg.textContent = "";
-      open();
-    } catch (err) {
-      msg.textContent = err.message; msg.className = "small err";
-    } finally { $("#loginBtn").disabled = false; }
-  }
-  function open() {
-    document.body.classList.remove("locked");
-    $("#whoami").textContent = "👤 " + sess.user;
-    loadInfo();
   }
   // Column names of the sheet (no records)
   async function loadInfo() {
@@ -66,7 +30,7 @@
   }
 
   // ---------- bulk upload: a folder of camera trap photos → Drive + new sheet rows ----------
-  // The page never receives tiger records: the sign-in here can only add photos.
+  // The page never receives tiger records: the service only accepts photos from it.
   // Reads the date and GPS from each JPEG's EXIF, finds Division/Range/Section/Beat/Block/Compt
   // from the boundary KMLs, shows an editable preview, then saves each photo with the
   // existing Apps Script "add" action (one new row per photo, Sl_No = next number).
@@ -232,7 +196,6 @@
       rows.push(row);
       if (i % 20 === 19) $("#upPickMsg").textContent = `Reading photos… ${i + 1} of ${jpgs.length}`;
     }
-    await markExisting(rows);
     rows.sort((a, b) => sortVal(a) - sortVal(b) || natural(a.name, b.name));
     up.rows = rows;
     $("#upPickMsg").textContent = `${rows.length} photos read.`;
@@ -240,17 +203,6 @@
     $("#upMsg").textContent = ""; $("#upMsg").className = "small"; document.querySelector(".up-bar").hidden = true;
     renderUpload();
     makeThumbs(rows);
-  }
-  // Ask the service which photos match the date and place of a record already in the sheet (yes / no only).
-  async function markExisting(rows) {
-    const ask = rows.filter((r) => !r.note && rowReady(r).ok);
-    for (let i = 0; i < ask.length; i += 500) {
-      const part = ask.slice(i, i + 500);
-      try {
-        const out = await api("photoCheck", { items: part.map((r) => ({ date: r.v.date, lat: r.v.lat, lon: r.v.lon })) });
-        (out.exists || []).forEach((yes, k) => { if (yes) { part[k].note = "Same date & place as a record in the sheet"; part[k].sel = false; } });
-      } catch (e) { return; } // offline: photos are saved without this check
-    }
   }
   function sortVal(r) { const d = parseDate(r.v.date); return d ? d.y * 1e10 + d.m * 1e8 + d.d * 1e6 + Number((r.time || "").replace(/\D/g, "").padEnd(6, "0").slice(0, 6)) : 9e15; }
   function rowReady(r) {
@@ -262,7 +214,7 @@
   }
   function statusHtml(r) {
     if (r.queued) return `<span class="up-st warn">⬆ Kept on this phone, uploads when online</span>`;
-    if (r.saved) return `<span class="up-st ok">✔ Saved #${esc(r.saved)}</span>`;
+    if (r.saved) return `<span class="up-st ok">✔ Saved</span>`;
     if (r.err) return `<span class="up-st err">✖ ${esc(r.err)}</span>`;
     const st = rowReady(r);
     if (!st.ok) return `<span class="up-st err">${esc(st.why)}</span>`;
@@ -298,7 +250,7 @@
     const todo = rows.filter((r) => r.sel && !r.saved && rowReady(r).ok).length;
     const need = rows.filter((r) => !r.saved && !rowReady(r).ok).length;
     const warn = rows.filter((r) => !r.saved && r.note).length;
-    $("#upSummary").textContent = `· ${rows.length} photos · ${todo} ticked and ready` + (need ? ` · ${need} need date or GPS` : "") + (warn ? ` · ${warn} may already be in the sheet (not ticked)` : "") + (saved ? ` · ${saved} saved` : "");
+    $("#upSummary").textContent = `· ${rows.length} photos · ${todo} ticked and ready` + (need ? ` · ${need} need date or GPS` : "") + (warn ? ` · ${warn} already uploaded from this device (not ticked)` : "") + (saved ? ` · ${saved} saved` : "");
     $("#upSaveBtn").textContent = `💾 Save ${todo} photo${todo === 1 ? "" : "s"} to the sheet`;
     $("#upSaveBtn").disabled = !todo || up.busy;
   }
@@ -368,12 +320,11 @@
         const data = await resizeToDataUrl(r.file, 2000);
         const out = await api("add", { values, photo: { data: data.split(",")[1], mime: "image/jpeg" }, identify: identify, side: r.v.side || "" });
         if (!out.ok) throw new Error(out.error || "Not saved");
-        r.saved = out.key || "yes"; r.queued = !!out.queued && out.offline === true; r.err = ""; r.sel = false; ok++;
+        r.saved = true; r.queued = !!out.queued && out.offline === true; r.err = ""; r.sel = false; ok++;
         if (r.queued) waiting++;
         rememberDone(r.key);
       } catch (err) {
         r.err = err.message || "Not saved"; fail++;
-        if (document.body.classList.contains("locked")) { up.stop = true; }
       }
       refreshRow(i); updateUploadSummary();
     }
@@ -399,15 +350,13 @@
   }
 
   document.addEventListener("DOMContentLoaded", () => {
-    $("#loginForm").addEventListener("submit", doLogin);
-    $("#logoutBtn").addEventListener("click", () => { if (!up.busy) signOut("You have signed out."); });
     $("#lightbox").addEventListener("click", (e) => { if (e.target.matches(".lightbox, .lb-close")) $("#lightbox").hidden = true; });
     if (window.ATRApp) { // Android's picker cannot open a whole folder
       $("#upFolder").closest("label").hidden = true;
       const l = $("#upFiles").closest("label"); l.firstChild.textContent = "🖼 Choose photos"; l.classList.add("primary");
     }
     wireUpload();
-    sess = readSession();
-    if (sess) open(); else signOut("");
+    try { localStorage.removeItem("atr_upload_session"); } catch (e) { /* sign-in of an earlier version */ }
+    loadInfo();
   });
 })();

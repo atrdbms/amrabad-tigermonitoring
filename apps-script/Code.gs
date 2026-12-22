@@ -8,12 +8,12 @@
  *     Username | Password | Role | Active
  *     admin    | ********  | edit | Yes
  *     dfo      | ********  | view | Yes
- *   Role "edit" can view, edit records and upload photos; role "view" can only view; role "upload" can
- *   only add photos on the "Tiger photo upload" page and never receives any tiger record.
+ *   Role "edit" can view, edit records and upload photos; role "view" can only view.
+ *   The "Tiger photo upload" page needs no account: it can only add photos and never receives any tiger record.
  *   Set Active to "No" (or delete the row) to remove someone's access immediately.
  *
  * ONE-TIME SETUP (sheet owner) – see README → "Sign-in and data protection".
- *   1. Open the existing "ATR Tiger Edit Service" project on https://script.google.com
+ *   1. Open the existing "ATR Tiger Data and Sign-in Service" project on https://script.google.com
  *      and replace all of its code with this file. Save.
  *   2. Choose the function "setupUsersTab" in the toolbar and press Run once. It creates the
  *      Users tab with an "admin" account; the admin password is shown in the execution log.
@@ -45,7 +45,8 @@ const ID_COLS = ['Queue_No', 'Sl_No', 'Drive_File_ID', 'File_Name', 'Side', 'Add
   'Tiger_ID', 'Tiger_Code', 'Match_Points', 'Detail', 'ID_Image_No', 'Sheet_Tiger_Set', 'Updated_At'];
 const TIGER_ID_COLUMN = 'Tiger_ID';              // filled from a final identification if it is empty
 const SESSION_HOURS = 12;                        // a sign-in lasts this long
-const UPLOAD_DAYS = 60;                          // an upload-only sign-in lasts this long (phones send waiting photos with it)
+const UPLOAD_MAX_PER_DAY = 2000;                 // photos accepted per day from the Tiger photo upload page (all staff together)
+const UPLOAD_MAX_MB = 6;                         // largest photo accepted there (the page shrinks photos to about 1 MB)
 const MAX_FAILED_LOGINS = 5;                     // after this many wrong passwords…
 const LOCKOUT_MINUTES = 15;                      // …the username is blocked this long
 
@@ -60,10 +61,10 @@ function doPost(e) {
     if (req.action === 'login') return json_(login_(req));
     if (req.syncKey !== undefined) return json_(idServer_(req)); // the Tiger Stripes ID server
 
+    if (req.scope === 'upload') return json_(uploadOnly_(req)); // Tiger photo upload page: no sign-in, can only add photos
+
     const user = checkToken_(req.token);
     if (!user) return json_({ ok: false, auth: true, error: 'Please sign in again.' });
-
-    if (user.scope === 'upload') return json_(uploadOnly_(req, user)); // can add photos, cannot read records
 
     if (req.action === 'data') return json_(readData_(user));
     if (req.action === 'idStatus') return json_(idStatus_());
@@ -95,10 +96,9 @@ function login_(req) {
     return { ok: false, error: 'Wrong username or password.' };
   }
   cache.remove(failKey);
-  const scope = req.scope === 'upload' || u.role === 'upload' ? 'upload' : 'full';
-  if (scope === 'upload' && u.role === 'view') return { ok: false, error: 'This account can view only, not upload photos.' };
-  const exp = Date.now() + (scope === 'upload' ? UPLOAD_DAYS * 24 : SESSION_HOURS) * 3600 * 1000;
-  return { ok: true, token: makeToken_(u, exp, scope), user: u.username, role: u.role, scope: scope, exp: exp };
+  if (u.role === 'upload') return { ok: false, error: 'This account cannot open the database. Tiger photo upload needs no password.' };
+  const exp = Date.now() + SESSION_HOURS * 3600 * 1000;
+  return { ok: true, token: makeToken_(u, exp), user: u.username, role: u.role, exp: exp };
 }
 
 function findUser_(name) {
@@ -112,13 +112,14 @@ function findUser_(name) {
     if (String(v[i][ci.u]).trim().toLowerCase() !== name) continue;
     const active = ci.a < 0 ? true : !/^(no|n|false|0|inactive|disabled)$/i.test(String(v[i][ci.a]).trim());
     const r = ci.r >= 0 ? String(v[i][ci.r]) : '';
+    // role "upload" was used for a short time; it must never open the database
     const role = /upload/i.test(r) ? 'upload' : /edit|admin/i.test(r) ? 'edit' : 'view';
     return { username: String(v[i][ci.u]).trim(), password: String(v[i][ci.p]), role: role, active: active && String(v[i][ci.p]) !== '' };
   }
   return null;
 }
 
-// token = base64(username|expiry|scope) . HMAC-SHA256 signature with a secret kept in Script Properties.
+// token = base64(username|expiry|full) . HMAC-SHA256 signature with a secret kept in Script Properties.
 // The account's password is part of what is signed, so changing it ends all its sign-ins at once.
 function secret_() {
   const p = PropertiesService.getScriptProperties();
@@ -129,8 +130,8 @@ function secret_() {
 function sign_(payload, password) {
   return Utilities.base64EncodeWebSafe(Utilities.computeHmacSha256Signature(payload + '\n' + password, secret_(), Utilities.Charset.UTF_8));
 }
-function makeToken_(u, exp, scope) {
-  const payload = Utilities.base64EncodeWebSafe(u.username + '|' + exp + '|' + scope, Utilities.Charset.UTF_8);
+function makeToken_(u, exp) {
+  const payload = Utilities.base64EncodeWebSafe(u.username + '|' + exp + '|full', Utilities.Charset.UTF_8);
   return payload + '.' + sign_(payload, u.password);
 }
 function checkToken_(token) {
@@ -138,13 +139,11 @@ function checkToken_(token) {
   if (parts.length !== 2) return null;
   let body;
   try { body = Utilities.newBlob(Utilities.base64DecodeWebSafe(parts[0])).getDataAsString(); } catch (err) { return null; }
-  const m = body.match(/^(.*)\|(\d+)\|(full|upload)$/);
+  const m = body.match(/^(.*)\|(\d+)\|full$/);
   if (!m || Date.now() > Number(m[2])) return null;
   const u = findUser_(m[1].toLowerCase()); // re-checked every time, so removing a user works at once
   if (!u || !u.active || !safeEqual_(sign_(parts[0], u.password), parts[1])) return null;
-  if (m[3] === 'upload' ? u.role === 'view' : u.role === 'upload') return null; // the role was changed since
-  u.scope = m[3];
-  return u;
+  return u.role === 'upload' ? null : u;
 }
 function safeEqual_(a, b) {
   a = String(a); b = String(b);
@@ -164,39 +163,50 @@ function readData_(user) {
   return out;
 }
 
-// ---------- upload-only sign-in ("Tiger photo upload" page) ----------
+// ---------- "Tiger photo upload" page ----------
+// Open to anyone who has the page, so it only takes in photos: nothing from the sheet is ever sent back.
 const UPLOAD_FIELDS = ['date', 'monthCode', 'month', 'year', 'tiger', 'evid', 'division', 'range', 'section', 'beat', 'block',
   'compt', 'location', 'lat', 'lon', 'remarks'];  // columns this page may fill (see COL_ALIASES)
-function uploadOnly_(req, user) {
+function uploadOnly_(req) {
   const sh = SpreadsheetApp.openById(SPREADSHEET_ID).getSheetByName(SHEET_NAME);
   if (!sh) return { ok: false, error: 'Sheet "' + SHEET_NAME + '" not found.' };
   const headers = sh.getRange(1, 1, 1, sh.getLastColumn()).getDisplayValues()[0].map(function (h) { return String(h).trim(); });
   const C = colNames_(headers);
 
   if (req.action === 'photoInfo') return { ok: true, headers: headers.filter(String) };
-  if (req.action === 'photoCheck') {              // same date and place already in the sheet? yes / no only
-    const seen = {}, recs = recordsByKey_();
-    Object.keys(recs).forEach(function (k) { seen[placeKey_(recs[k][C.date], recs[k][C.lat], recs[k][C.lon])] = true; });
-    return { ok: true, exists: (req.items || []).slice(0, 500).map(function (x) { const k = placeKey_(x.date, x.lat, x.lon); return !!k && seen[k] === true; }) };
-  }
   if (req.action === 'add') {
-    if (!req.photo || !req.photo.data) return { ok: false, error: 'No photo was received.' };
+    const data = req.photo && String(req.photo.data || '');
+    if (!data) return { ok: false, error: 'No photo was received.' };
+    if (data.length > UPLOAD_MAX_MB * 1024 * 1024 * 4 / 3) return { ok: false, error: 'The photo is too large.' };
+    if (data.slice(0, 4) !== '/9j/') return { ok: false, error: 'Only JPG photos can be uploaded.' }; // how every JPEG starts in base64
+    if (!countUpload_()) return { ok: false, error: 'The daily limit of ' + UPLOAD_MAX_PER_DAY + ' photos has been reached. Please try again tomorrow.' };
     const values = {};
     UPLOAD_FIELDS.forEach(function (f) {
       if (!C[f] || !req.values || req.values[C[f]] == null) return;
-      const v = String(req.values[C[f]]).slice(0, 500);
+      const v = String(req.values[C[f]]).slice(0, 300);
       values[C[f]] = /^\s*[=+@]/.test(v) ? "'" + v : v; // never let typed text become a sheet formula
     });
-    const out = writeRecord_({ action: 'add', values: values, photo: { data: req.photo.data, mime: 'image/jpeg' },
-      identify: !!req.identify, side: req.side }, user);
-    return out.ok ? { ok: true, key: out.key } : out;
+    const out = writeRecord_({ action: 'add', values: values, photo: { data: data, mime: 'image/jpeg' },
+      identify: !!req.identify, side: req.side }, { username: 'Tiger photo upload' });
+    return out.ok ? { ok: true } : out;
   }
-  return { ok: false, error: 'This sign-in can only upload photos.' };
+  return { ok: false, error: 'This page can only upload photos.' };
 }
-function placeKey_(date, lat, lon) {
-  const m = String(date || '').match(/^(\d{1,2})[-\/.](\d{1,2})[-\/.](\d{4})/);
-  const a = parseFloat(lat), b = parseFloat(lon);
-  return m && isFinite(a) && isFinite(b) ? [Number(m[1]), Number(m[2]), m[3], a.toFixed(4), b.toFixed(4)].join('|') : '';
+// Counts today's photos; false when the daily limit is reached.
+function countUpload_() {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    const p = PropertiesService.getScriptProperties();
+    const today = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyyMMdd');
+    const was = String(p.getProperty('UPLOAD_COUNT') || '').split('|');
+    const n = was[0] === today ? Number(was[1]) || 0 : 0;
+    if (n >= UPLOAD_MAX_PER_DAY) return false;
+    p.setProperty('UPLOAD_COUNT', today + '|' + (n + 1));
+    return true;
+  } finally {
+    lock.releaseLock();
+  }
 }
 
 // ---------- write ----------
