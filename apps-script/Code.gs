@@ -43,6 +43,8 @@ const PHOTO_FOLDER_ID = '1pRDHI4WRgSfNqvJQh67wD7v1te63U5qt'; // Drive folder "Ti
 const ID_QUEUE_SHEET = 'ID_Queue';               // photos sent to the Tiger Stripes ID server, with results
 const ID_COLS = ['Queue_No', 'Sl_No', 'Drive_File_ID', 'File_Name', 'Side', 'Added_At', 'Added_By', 'Status',
   'Tiger_ID', 'Tiger_Code', 'Match_Points', 'Detail', 'ID_Image_No', 'Sheet_Tiger_Set', 'Updated_At'];
+const PHOTO_INDEX_SHEET = 'Photo_Index';         // fingerprint of every saved photo, so the same photo is not saved twice
+const INDEX_COLS = ['File_ID', 'Sl_No', 'Original_Hash', 'Saved_Hash', 'Added_At'];
 const TIGER_ID_COLUMN = 'Tiger_ID';              // filled from a final identification if it is empty
 const SESSION_HOURS = 12;                        // a sign-in lasts this long
 const UPLOAD_MAX_PER_DAY = 2000;                 // photos accepted per day from the Tiger photo upload page (all staff together)
@@ -174,11 +176,18 @@ function uploadOnly_(req) {
   const C = colNames_(headers);
 
   if (req.action === 'photoInfo') return { ok: true, headers: headers.filter(String) };
+  if (req.action === 'photoKnown') {              // which of these photos are already saved? yes / no only
+    const known = knownPhotos_(sh, headers);
+    return { ok: true, known: (req.hashes || []).slice(0, 500).map(function (h) { return known[cleanHash_(h)] === true; }) };
+  }
   if (req.action === 'add') {
     const data = req.photo && String(req.photo.data || '');
     if (!data) return { ok: false, error: 'No photo was received.' };
     if (data.length > UPLOAD_MAX_MB * 1024 * 1024 * 4 / 3) return { ok: false, error: 'The photo is too large.' };
     if (data.slice(0, 4) !== '/9j/') return { ok: false, error: 'Only JPG photos can be uploaded.' }; // how every JPEG starts in base64
+    const hashes = [cleanHash_(req.hash), photoHash_(Utilities.base64Decode(data))];
+    // "ok", so a photo waiting on a phone whose first try did get through is not reported as failed
+    if (isKnown_(hashes, sh, headers)) return { ok: true, duplicate: true };
     if (!countUpload_()) return { ok: false, error: 'The daily limit of ' + UPLOAD_MAX_PER_DAY + ' photos has been reached. Please try again tomorrow.' };
     const values = {};
     UPLOAD_FIELDS.forEach(function (f) {
@@ -187,8 +196,8 @@ function uploadOnly_(req) {
       values[C[f]] = /^\s*[=+@]/.test(v) ? "'" + v : v; // never let typed text become a sheet formula
     });
     const out = writeRecord_({ action: 'add', values: values, photo: { data: data, mime: 'image/jpeg' },
-      identify: !!req.identify, side: req.side }, { username: 'Tiger photo upload' });
-    return out.ok ? { ok: true } : out;
+      identify: !!req.identify, side: req.side, hashes: hashes, refuseRepeat: true }, { username: 'Tiger photo upload' });
+    return out.ok ? { ok: true, duplicate: !!out.duplicate } : out;
   }
   return { ok: false, error: 'This page can only upload photos.' };
 }
@@ -207,6 +216,102 @@ function countUpload_() {
   } finally {
     lock.releaseLock();
   }
+}
+
+// ---------- the same photo is not saved twice ----------
+// A photo is recognised by its picture data only (SHA-256 without the EXIF and other information blocks), so a
+// renamed copy, or one whose GPS was removed by the phone, is the same photo; two shots taken in the same second
+// are not. upload/upload.js works out the same value (photoHash) from the original file. Because the website
+// shrinks photos before sending them, the original's and the saved file's values are both kept.
+function photoHash_(bytes) {
+  const at = function (i) { return bytes[i] & 255; };
+  let kept = [], p = 2, ok = at(0) === 0xFF && at(1) === 0xD8;
+  while (ok && p + 4 <= bytes.length) {
+    if (at(p) !== 0xFF) { ok = false; break; }
+    const m = at(p + 1);
+    if (m === 0xFF) { p++; continue; }
+    if (m === 0xDA) { kept = kept.concat(bytes.slice(p)); break; }   // the picture itself, up to the end
+    const next = p + 2 + at(p + 2) * 256 + at(p + 3);
+    if (!(m >= 0xE0 && m <= 0xEF) && m !== 0xFE) kept = kept.concat(bytes.slice(p, next));
+    p = next;
+  }
+  return Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, ok && kept.length ? kept : bytes)
+    .map(function (b) { return ('0' + (b & 255).toString(16)).slice(-2); }).join('');
+}
+function cleanHash_(h) { return /^[0-9a-f]{64}$/.test(String(h || '')) ? String(h) : ''; }
+function photoIndex_(create) {
+  const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
+  let sh = ss.getSheetByName(PHOTO_INDEX_SHEET);
+  if (!sh && create) {
+    sh = ss.insertSheet(PHOTO_INDEX_SHEET);
+    sh.getRange(1, 1, 1, INDEX_COLS.length).setValues([INDEX_COLS]).setFontWeight('bold');
+    sh.setFrozenRows(1);
+  }
+  return sh;
+}
+function indexRows_() {
+  const ix = photoIndex_(false);
+  return ix && ix.getLastRow() > 1 ? ix.getRange(2, 1, ix.getLastRow() - 1, INDEX_COLS.length).getValues() : [];
+}
+function addToIndex_(rows) {
+  if (!rows.length) return;
+  const ix = photoIndex_(true);
+  ix.getRange(ix.getLastRow() + 1, 1, rows.length, INDEX_COLS.length).setValues(rows);
+}
+/** Drive file id -> Sl_No, for every photo linked in the records. */
+function linkedPhotos_(sh, headers) {
+  const last = sh.getLastRow(), k = headers.indexOf(KEY_COLUMN), u = headers.indexOf(PHOTO_URL_COLUMN), out = {};
+  if (last < 2 || k < 0 || u < 0) return out;
+  const keys = sh.getRange(2, k + 1, last - 1, 1).getDisplayValues(), urls = sh.getRange(2, u + 1, last - 1, 1).getDisplayValues();
+  urls.forEach(function (r, i) {
+    (String(r[0]).match(/(?:\/d\/|[?&]id=)[\w-]{20,}/g) || []).forEach(function (m) { out[m.replace(/^(\/d\/|[?&]id=)/, '')] = keys[i][0]; });
+  });
+  return out;
+}
+/** Fingerprints of photos that are still linked in a record (a photo whose record was deleted may be uploaded again). */
+function knownPhotos_(sh, headers) {
+  const linked = linkedPhotos_(sh, headers), known = {};
+  indexRows_().forEach(function (r) {
+    if (!Object.prototype.hasOwnProperty.call(linked, r[0])) return;
+    [r[2], r[3]].forEach(function (h) { if (h) known[h] = true; });
+  });
+  return known;
+}
+function isKnown_(hashes, sh, headers) {
+  const known = knownPhotos_(sh, headers);
+  return hashes.some(function (h) { return h && known[h] === true; });
+}
+/**
+ * RUN BY HAND ONCE: reads the photos saved before this check existed, so they are recognised too, and lists photos
+ * that are already in the sheet more than once. Nothing is deleted. Stops after about 5 minutes; if the log says some
+ * are left, press Run again (it carries on from there).
+ */
+function indexOldPhotos() {
+  const started = Date.now();
+  const sh = SpreadsheetApp.openById(SPREADSHEET_ID).getSheetByName(SHEET_NAME);
+  const headers = sh.getRange(1, 1, 1, sh.getLastColumn()).getDisplayValues()[0].map(function (h) { return String(h).trim(); });
+  const linked = linkedPhotos_(sh, headers), done = {};
+  indexRows_().forEach(function (r) { done[r[0]] = true; });
+  const todo = Object.keys(linked).filter(function (id) { return !done[id]; });
+  let rows = [], n = 0, bad = 0;
+  const save = function () {
+    const lock = LockService.getScriptLock();
+    lock.waitLock(30000);
+    try { addToIndex_(rows); rows = []; } finally { lock.releaseLock(); }
+  };
+  for (; n < todo.length && Date.now() - started < 280000; n++) {
+    let h = '';
+    try { h = photoHash_(DriveApp.getFileById(todo[n]).getBlob().getBytes()); } catch (err) { bad++; }
+    rows.push([todo[n], linked[todo[n]], '', h, new Date()]);
+    if (rows.length >= 20) save();
+  }
+  save();
+  console.log(n + ' photos checked now' + (bad ? ' (' + bad + ' could not be opened)' : '') + '. ' +
+    (todo.length - n ? (todo.length - n) + ' are left: press Run again.' : 'Finished: all photos are checked.'));
+  const by = {};
+  indexRows_().forEach(function (r) { if (r[3] && linked[r[0]] !== undefined) (by[r[3]] = by[r[3]] || []).push(linked[r[0]]); });
+  const twice = Object.keys(by).filter(function (h) { return by[h].length > 1; });
+  console.log(twice.length ? 'Same photo saved more than once, Sl_No:  ' + twice.map(function (h) { return by[h].join(' = '); }).join('  |  ') : 'No repeated photos found so far.');
 }
 
 // ---------- write ----------
@@ -239,11 +344,15 @@ function writeRecord_(req, user) {
       delete values[KEY_COLUMN];
     }
 
+    let indexed = null;
     if (req.photo && req.photo.data) {
+      // checked again while the lock is held, in case two people send the same photo at the same time
+      if (req.refuseRepeat && isKnown_(req.hashes, sh, headers)) return { ok: true, duplicate: true };
+      const bytes = Utilities.base64Decode(req.photo.data);
       const folder = photoFolder_();
       const stamp = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyyMMdd_HHmmss');
       const name = key + '.Photo.' + stamp + '.jpg';
-      const blob = Utilities.newBlob(Utilities.base64Decode(req.photo.data), req.photo.mime || 'image/jpeg', name);
+      const blob = Utilities.newBlob(bytes, req.photo.mime || 'image/jpeg', name);
       const file = folder.createFile(blob);
       try { file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW); } catch (err) { /* domain policy may block */ }
       const link = 'https://drive.google.com/open?id=' + file.getId();
@@ -251,6 +360,8 @@ function writeRecord_(req, user) {
         ? String(sh.getRange(rowNum, headers.indexOf(PHOTO_URL_COLUMN) + 1).getDisplayValue()).trim() : '';
       values[PHOTO_URL_COLUMN] = old ? old + ' ' + link : link;
       values[PHOTO_NAME_COLUMN] = folder.getName() + '/' + name;
+      const h = req.hashes || ['', photoHash_(bytes)];
+      indexed = [file.getId(), key, h[0], h[1], new Date()];
       if (req.identify) queued = enqueueForId_(key, file, req.side, user);
     }
 
@@ -262,6 +373,7 @@ function writeRecord_(req, user) {
       if (/^-?\d+(\.\d+)?$/.test(v)) cell.setValue(Number(v)); else cell.setValue(v);
     });
     if (req.action === 'add') sh.getRange(rowNum, keyIdx + 1).setValue(Number(key));
+    if (indexed) addToIndex_([indexed]);
 
     console.log(user.username + ' ' + req.action + ' record ' + key);
     return { ok: true, key: key, row: rowNum, values: values, queued: queued };

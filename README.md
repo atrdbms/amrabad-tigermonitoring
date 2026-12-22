@@ -148,6 +148,13 @@ If you change `Code.gs` later: **Deploy → Manage deployments → ✏ → Versi
 The **Tiger photo upload** icon on the ATR-DBMS main window opens `upload/`. It opens after the normal
 ATR-DBMS login and has **no password of its own**. The service only takes in JPG photos from it (up to `UPLOAD_MAX_MB` each and
 `UPLOAD_MAX_PER_DAY` a day for all staff together, set at the top of `apps-script/Code.gs`) and never sends it any tiger record.
+
+**The same photo is saved only once**, whichever phone or computer it comes from. The script compares the picture itself (tab
+`Photo_Index`), so a renamed copy is refused, while different shots from one camera are accepted. A copy that was shrunk or edited
+(for example sent through WhatsApp) is a different file and is accepted. If a record is deleted, its photo can be uploaded again.
+Photos saved before this check existed: choose **indexOldPhotos** in the Apps Script toolbar and press **Run** (again, if the log
+says some are left). It also lists photos already saved more than once; it deletes nothing.
+
 Without internet, the ATR-DBMS app keeps the photos and sends them later.
 
 To remove a wrong photo, delete its row in the sheet and its file in the Drive folder.
