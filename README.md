@@ -107,10 +107,8 @@ the data cannot be opened by anyone who just has the website link.
 |---|---|---|---|
 | admin | (long password) | edit | Yes |
 | dfo | (long password) | view | Yes |
-| rangestaff | (long password) | upload | Yes |
 
-- *edit* can view, edit records and upload photos; *view* can only view and export; *upload* can only add photos on
-  the Tiger photo upload page and never receives any tiger record.
+- *edit* can view, edit records and upload photos; *view* can only view and export.
 - To remove someone, set **Active** to `No` or delete the row. It takes effect on their next click.
 - **The password is asked every time Tiger Monitoring is opened or reloaded.** Nothing is remembered on the device and there
   is no fingerprint sign-in. An open page signs out after 12 hours.
@@ -121,7 +119,7 @@ the data cannot be opened by anyone who just has the website link.
 - Share the Google Sheet itself only with the people who manage accounts, since it holds the passwords.
 
 **One-time setup (about 5 minutes, done by the sheet owner):**
-1. Go to **https://script.google.com**, open the *ATR Tiger Edit Service* project (or create a new
+1. Go to **https://script.google.com**, open the *ATR Tiger Data and Sign-in Service* project (or create a new
    project with that name) and replace all of its code with `apps-script/Code.gs`. Click **Save** (💾).
 2. In the toolbar choose the function **setupUsersTab** and press **Run**. It creates the *Users* tab
    with an `admin` account and prints the admin password in the *Execution log*. Add more staff rows there.
@@ -147,12 +145,12 @@ If you change `Code.gs` later: **Deploy → Manage deployments → ✏ → Versi
 
 ## Tiger photo upload
 
-The **Tiger photo upload** icon on the ATR-DBMS main window opens `upload/`. It accepts accounts with role `upload` or `edit`.
-Its sign-in can only add photos: the service refuses to send it any record. The page stays signed in on the device for up to
-30 days so that photos can be added without internet; the ATR-DBMS app sends them when the internet is back.
+The **Tiger photo upload** icon on the ATR-DBMS main window opens `upload/`. It opens after the normal
+ATR-DBMS login and has **no password of its own**. The service only takes in JPG photos from it (up to `UPLOAD_MAX_MB` each and
+`UPLOAD_MAX_PER_DAY` a day for all staff together, set at the top of `apps-script/Code.gs`) and never sends it any tiger record.
+Without internet, the ATR-DBMS app keeps the photos and sends them later.
 
-**Needs the current `apps-script/Code.gs`.** Deploy the new version first, and only then give anyone the role `upload`
-(an older version treats an unknown role as `view`).
+To remove a wrong photo, delete its row in the sheet and its file in the Drive folder.
 
 1. Press **Choose a folder** and pick the folder of tiger photos (JPG). Sub-folders are included.
 2. The site reads the **date** and **GPS latitude/longitude** stored inside each photo, and finds
@@ -161,7 +159,7 @@ Its sign-in can only add photos: the service refuses to send it any record. The 
 3. Check the table. Any box can be changed. Photos with no GPS (many camera traps do not save it)
    can be given the station's latitude/longitude with **Use for photos with no GPS**.
    Type Tiger_ID, Location or Remarks per photo, or for all ticked photos with **Fill**.
-   Photos that are missing a date or location, or that match an existing record's date and place,
+   Photos that are missing a date or location, or that were already uploaded from the same device,
    are left unticked.
 4. Press **Save**. Each photo goes to the Drive folder *Tiger monitoring database_Images* and gets a
    new row in the sheet. Sl_No continues after the last number, oldest photo first.
