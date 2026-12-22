@@ -173,7 +173,7 @@
       const sortKey = dt ? dt.y * 10000 + dt.m * 100 + dt.d : (parseInt(year) || 0) * 10000 + (monthIdx + 1) * 100;
       const fields = {
         year, month, tigerId: g("tigerId"), division: g("division"), range: g("range"),
-        section: g("section"), beat: g("beat"), block: g("block"), compt: g("compt"),
+        section: g("section"), beat: g("beat"), block: g("block"), compt: g("compt"), review: g("review"),
       };
       const search = Object.values(r).join(" ").toLowerCase();
       return { i, raw: r, ...fields, sex, evidence: g("evidence"), photoName, lat, lon, hasCoord: isFinite(lat) && isFinite(lon) && lat !== 0 && lon !== 0, photos, hasPhoto, sortKey, dateText: g("date"), search };
@@ -183,7 +183,7 @@
     buildFilterFields();
     setupBuilders();
     applyFilters(true);
-    const missing = CFG.filterOrder.filter((k) => !col[k]).map((k) => CFG.labels[k]);
+    const missing = CFG.filterOrder.filter((k) => !col[k] && k !== "review").map((k) => CFG.labels[k]);
     if (!col.lat || !col.lon) if (!col.combo) missing.push("Latitude/Longitude");
     if (!col.photo) missing.push("Photo");
     const ts = new Date().toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" });
@@ -202,7 +202,9 @@
   // ---------- filter panel (M-STrIPES style: choose, then Apply) ----------
   function buildFilterFields() {
     const host = $("#filterFields"); host.innerHTML = "";
+    host.classList.toggle("nine", !!state.col.review);
     CFG.filterOrder.forEach((k) => {
+      if (k === "review" && !state.col.review) return; // the column appears once the new Code.gs is deployed
       host.insertAdjacentHTML("beforeend", `
         <div class="field" ${state.col[k] ? "" : 'data-missing="1" title="Column not found in sheet"'}>
           <label for="f_${k}">${esc(CFG.labels[k])}</label>
@@ -679,8 +681,12 @@
     const skip = new Set([col.photo, col.photoName].filter(Boolean));
     $("#emTitle").textContent = r ? `Edit record ${r.raw[keyCol] ? "#" + r.raw[keyCol] : ""} – ${r.tigerId || ""}` : "Add new record";
     const listOf = {}; EDIT_LIST_FIELDS.forEach((k) => { if (col[k]) listOf[col[k]] = uniq(state.records.map((x) => x[k])).sort(natural); });
-    $("#emFields").innerHTML = H.filter((h) => !skip.has(h)).map((h) => {
+    $("#emFields").innerHTML = reviewFirst(H).filter((h) => !skip.has(h)).map((h) => {
       const v = r ? r.raw[h] ?? "" : "";
+      if (h === col.review) {
+        const cur = String(v).trim();
+        return `<label class="em-f">Review status<select data-h="${esc(h)}">${["", ...uniq([...CFG.reviewStates, cur])].map((x) => `<option value="${esc(x)}" ${x === cur ? "selected" : ""}>${esc(x || "Not under review")}</option>`).join("")}</select></label>`;
+      }
       const ro = h === keyCol;
       const dl = listOf[h] ? `<datalist id="dl_${esc(norm(h))}">${listOf[h].map((x) => `<option value="${esc(x)}">`).join("")}</datalist>` : "";
       const ph = h === col.date ? "dd/mm/yyyy" : h === col.lat ? "e.g. 16.26149" : h === col.lon ? "e.g. 78.62613" : "";
@@ -710,7 +716,7 @@
     ev.preventDefault();
     const msg = $("#emMsg");
     const values = {};
-    document.querySelectorAll("#emFields input[data-h]").forEach((i) => {
+    document.querySelectorAll("#emFields [data-h]").forEach((i) => {
       if (i.readOnly) return;
       const h = i.dataset.h, v = i.value.trim();
       if (!emRec || String(emRec.raw[h] ?? "").trim() !== v) values[h] = v;
@@ -1026,8 +1032,11 @@
   }
 
   // ---------- records table ----------
+  // Review_Status is the sheet's last column; show it first, so it is seen without scrolling sideways
+  const reviewFirst = (H) => (state.col.review ? [state.col.review, ...H.filter((h) => h !== state.col.review)] : H);
+  const reviewBadge = (v) => (v ? `<span class="badge ${/^pending/i.test(v) ? (/admin/i.test(v) ? "rv-adm" : "rv-bio") : "ok"}">${esc(v)}</span>` : "");
   function renderRecords() {
-    const heads = state.headers;
+    const heads = reviewFirst(state.headers);
     let list = state.filtered.slice();
     if (state.sortKey) list.sort((a, b) => state.sortDir * natural(a.raw[state.sortKey] ?? "", b.raw[state.sortKey] ?? ""));
     $("#recCount").textContent = `${list.length} of ${state.records.length} records · click a row to locate on map`;
@@ -1035,6 +1044,7 @@
     $("#recordsTable").innerHTML = `<table class="data"><thead><tr><th>Edit</th>${heads.map((h) => `<th data-h="${esc(h)}" class="sortable">${esc(h)}${state.sortKey === h ? (state.sortDir > 0 ? " ▲" : " ▼") : ""}</th>`).join("")}</tr></thead><tbody>
       ${list.map((r) => `<tr data-i="${r.i}" class="go"><td><button class="ed-btn" data-edit="${r.i}" title="Edit / add photo">✏</button></td>${heads.map((h) => {
         if (h === photoCol && r.photos.length) return `<td>${r.photos.slice(0, 3).map((p) => imgTag(p, "rthumb")).join("")}</td>`;
+        if (h === state.col.review) return `<td>${reviewBadge(r.review)}</td>`;
         return `<td>${esc(r.raw[h])}</td>`;
       }).join("")}</tr>`).join("")}</tbody></table>`;
   }

@@ -173,6 +173,15 @@ To remove a wrong photo, delete its row in the sheet and its file in the Drive f
    new row in the sheet. Sl_No continues after the last number, oldest photo first.
 
 
+## Review of uploaded photos
+Every photo saved on **Tiger photo upload** starts as **Pending with biologist** in the sheet column `Review_Status`. The script
+adds that column by itself the first time the records are opened after deploying. The **Review** filter and the first column
+of the Records table show who each record is waiting for.
+
+- To move a record on, an *edit* account presses ✏ and chooses the next **Review status**: *Pending with biologist*, *Pending with admin* or *Reviewed*.
+- If the photo was sent for tiger identification and the biologist confirms the tiger in Tiger Stripes, it moves to *Pending with admin* by itself.
+- Records with an empty `Review_Status` (everything from before this feature) are not under review.
+
 ## Tiger photo check
 Every photo chosen on **Tiger photo upload** is checked on the phone or computer itself (`upload/tiger-check/`). No photo is
 sent to any outside service. The check (about 8 MB) is downloaded the first time.

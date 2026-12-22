@@ -46,6 +46,9 @@ const ID_COLS = ['Queue_No', 'Sl_No', 'Drive_File_ID', 'File_Name', 'Side', 'Add
 const PHOTO_INDEX_SHEET = 'Photo_Index';         // fingerprint of every saved photo, so the same photo is not saved twice
 const INDEX_COLS = ['File_ID', 'Sl_No', 'Original_Hash', 'Saved_Hash', 'Added_At'];
 const TIGER_ID_COLUMN = 'Tiger_ID';              // filled from a final identification if it is empty
+const REVIEW_COLUMN = 'Review_Status';           // review of uploaded photos; the column is added by itself if it is missing
+const REVIEW_BIOLOGIST = 'Pending with biologist'; // every photo from the Tiger photo upload page starts here
+const REVIEW_ADMIN = 'Pending with admin';         // same words as reviewStates in config.js
 const SESSION_HOURS = 12;                        // a sign-in lasts this long
 const UPLOAD_MAX_PER_DAY = 2000;                 // photos accepted per day from the Tiger photo upload page (all staff together)
 const UPLOAD_MAX_MB = 6;                         // largest photo accepted there (the page shrinks photos to about 1 MB)
@@ -159,10 +162,40 @@ function readData_(user) {
   const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
   const sh = ss.getSheetByName(SHEET_NAME);
   if (!sh) return { ok: false, error: 'Sheet "' + SHEET_NAME + '" not found.' };
+  if (sheetHeaders_(sh).indexOf(REVIEW_COLUMN) < 0) {
+    const lock = LockService.getScriptLock();
+    lock.waitLock(30000);
+    try { addReviewColumn_(sh); } finally { lock.releaseLock(); }
+  }
   const out = { ok: true, user: user.username, role: user.role, rows: sh.getDataRange().getDisplayValues() };
   const ps = ss.getSheetByName(PROFILES_SHEET);
   if (ps) out.profiles = ps.getDataRange().getDisplayValues();
   return out;
+}
+
+// ---------- review of uploaded photos ----------
+function sheetHeaders_(sh) {
+  return sh.getRange(1, 1, 1, sh.getLastColumn()).getDisplayValues()[0].map(function (h) { return String(h).trim(); });
+}
+/** Adds the Review_Status column after the last one if it is not there yet. Call it with the script lock held. */
+function addReviewColumn_(sh) {
+  if (sheetHeaders_(sh).indexOf(REVIEW_COLUMN) >= 0) return;
+  const last = sh.getLastColumn();
+  if (last >= sh.getMaxColumns()) sh.insertColumnAfter(last);
+  sh.getRange(1, last + 1).setValue(REVIEW_COLUMN).setFontWeight('bold');
+}
+/** The biologist has decided in the Tiger Stripes system: the record goes on to the admin. */
+function reviewToAdmin_(slNo) {
+  const sh = SpreadsheetApp.openById(SPREADSHEET_ID).getSheetByName(SHEET_NAME);
+  const H = sheetHeaders_(sh), k = H.indexOf(KEY_COLUMN), rc = H.indexOf(REVIEW_COLUMN);
+  if (k < 0 || rc < 0 || sh.getLastRow() < 2) return;
+  const keys = sh.getRange(2, k + 1, sh.getLastRow() - 1, 1).getDisplayValues();
+  for (let i = 0; i < keys.length; i++) {
+    if (String(keys[i][0]).trim() !== String(slNo).trim()) continue;
+    const cell = sh.getRange(i + 2, rc + 1);
+    if (String(cell.getDisplayValue()).trim() === REVIEW_BIOLOGIST) cell.setValue(REVIEW_ADMIN);
+    return;
+  }
 }
 
 // ---------- "Tiger photo upload" page ----------
@@ -195,6 +228,7 @@ function uploadOnly_(req) {
       const v = String(req.values[C[f]]).slice(0, 300);
       values[C[f]] = /^\s*[=+@]/.test(v) ? "'" + v : v; // never let typed text become a sheet formula
     });
+    values[REVIEW_COLUMN] = REVIEW_BIOLOGIST;
     const out = writeRecord_({ action: 'add', values: values, photo: { data: data, mime: 'image/jpeg' },
       identify: !!req.identify, side: req.side, hashes: hashes, refuseRepeat: true }, { username: 'Tiger photo upload' });
     return out.ok ? { ok: true, duplicate: !!out.duplicate } : out;
@@ -321,6 +355,7 @@ function writeRecord_(req, user) {
   try {
     const sh = SpreadsheetApp.openById(SPREADSHEET_ID).getSheetByName(SHEET_NAME);
     if (!sh) return { ok: false, error: 'Sheet "' + SHEET_NAME + '" not found.' };
+    addReviewColumn_(sh);
     const lastCol = sh.getLastColumn();
     const headers = sh.getRange(1, 1, 1, lastCol).getValues()[0].map(function (h) { return String(h).trim(); });
     const keyIdx = headers.indexOf(KEY_COLUMN);
@@ -482,6 +517,8 @@ function idServer_(req) {
       const was = String(t.v[i][c.Sheet_Tiger_Set] || '').trim();
       const now = setRecordTiger_(t.v[i][c.Sl_No], was, req.final && req.tigerId ? String(req.tigerId) : '');
       if (now !== null) set('Sheet_Tiger_Set', now);
+      if (/^(confirmed by biologist|new tiger)$/i.test(String(req.status || '').trim()) &&
+          String(t.v[i][c.Status]).trim() !== String(req.status).trim()) reviewToAdmin_(t.v[i][c.Sl_No]);
       return { ok: true };
     } finally {
       lock.releaseLock();
