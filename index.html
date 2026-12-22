@@ -9,19 +9,18 @@
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css">
 <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.Default.css">
-<link rel="stylesheet" href="style.css?v=20261217">
+<link rel="stylesheet" href="style.css?v=20261222">
 </head>
 <body class="locked">
 
 <!-- Sign-in screen: nothing is loaded from the database until a staff member signs in -->
 <div id="loginScreen" class="login-screen">
-  <form id="loginForm" class="login-box" autocomplete="on">
+  <form id="loginForm" class="login-box" autocomplete="off">
     <div class="login-t-small">Amrabad Tiger Reserve · Telangana Forest Department</div>
     <h2>Tiger Monitoring Management System</h2>
-    <p class="muted small">Restricted to authorised staff. Please sign in.</p>
-    <label>Username <input id="loginUser" name="username" autocomplete="username" required></label>
-    <label>Password <input id="loginPass" name="password" type="password" autocomplete="current-password" required></label>
-    <label class="chk"><input type="checkbox" id="loginRemember"> Keep me signed in on this computer</label>
+    <p class="muted small">Restricted to authorised staff. The password is asked every time this page is opened.</p>
+    <label>Username <input id="loginUser" name="username" autocomplete="off" required></label>
+    <label>Password <input id="loginPass" name="password" type="password" autocomplete="new-password" required></label>
     <button type="submit" class="btn primary" id="loginBtn">🔒 Sign in</button>
     <div id="loginMsg" class="small"></div>
   </form>
@@ -51,7 +50,7 @@
   <button class="menu" data-view="profiles"><i>🐅</i>Tiger Profiles</button>
   <button class="menu" data-view="report"><i>📋</i>Abstract Reports</button>
   <button class="menu" data-view="records"><i>☰</i>Records</button>
-  <button class="menu edit-only" data-view="upload"><i>📂</i>Upload Photos</button>
+  <button class="menu edit-only" data-view="idresults"><i>🔎</i>ID Results</button>
   <a class="menu" href="https://atr-stripes.tail0bb384.ts.net:8443/" target="_blank" rel="noopener" title="Opens Tiger Stripes in a new tab (needs Tailscale connected)"><i>🐯</i>Tiger Stripes</a>
   <div class="menu-right">
     <span class="sync" id="status">Connecting to database…</span>
@@ -188,44 +187,10 @@
       <div class="card flush"><div class="table-wrap" id="recordsTable"></div></div>
     </section>
 
-    <section class="view" id="view-upload">
-      <div class="page-head"><h2>Upload camera trap photos</h2></div>
-      <div class="card">
-        <div class="card-h">Step 1 · Choose the photos</div>
-        <div class="up-body">
-          <div class="toolbar wrap">
-            <label class="btn primary up-pick">📂 Choose a folder<input type="file" id="upFolder" webkitdirectory directory multiple hidden></label>
-            <label class="btn up-pick">🖼 Or choose some photos<input type="file" id="upFiles" accept=".jpg,.jpeg,image/jpeg" multiple hidden></label>
-            <span id="upPickMsg" class="muted small"></span>
-          </div>
-          <p class="muted small">The date and the GPS location are read from inside each photo. Division, Range, Section, Beat, Block and Compartment are filled from the boundary maps. <b>Nothing is saved until you press Save in Step 3.</b></p>
-        </div>
-      </div>
-      <div class="card" id="upStep2" hidden>
-        <div class="card-h">Step 2 · Check the details <span id="upSummary" class="up-sum"></span></div>
-        <div class="up-body">
-          <div class="up-fill">
-            <div><b>Photos with no GPS</b> (for example one camera trap station)
-              <div class="toolbar wrap"><input id="upLat" placeholder="Latitude e.g. 16.26149" inputmode="decimal"><input id="upLon" placeholder="Longitude e.g. 78.62613" inputmode="decimal"><button class="btn sm" id="upGpsBtn">Use for photos with no GPS</button></div></div>
-            <div><b>Fill for all ticked photos</b> (leave a box empty to keep what is there)
-              <div class="toolbar wrap"><input id="upAllEvid" placeholder="Tiger_evid e.g. CT_image"><input id="upAllTiger" placeholder="Tiger_ID e.g. ATR M 19" list="upTigerList"><input id="upAllLoc" placeholder="Location"><input id="upAllRem" placeholder="Remarks"><button class="btn sm" id="upFillBtn">Fill</button></div></div>
-          </div>
-          <div class="table-wrap up-table" id="upTable"></div>
-          <datalist id="upTigerList"></datalist>
-          <div id="upSkipped" class="small muted"></div>
-        </div>
-      </div>
-      <div class="card" id="upStep3" hidden>
-        <div class="card-h">Step 3 · Save to Google Sheet and Drive</div>
-        <div class="up-body">
-          <label class="up-id"><input type="checkbox" id="upIdentify" checked> 🐯 Also send these photos for <b>tiger identification</b> (Tiger Stripes ID system). Set the <b>Side</b> column to Left or Right where you can see it: it helps the match.</label>
-          <div class="toolbar wrap"><button class="btn primary" id="upSaveBtn">💾 Save</button><button class="btn" id="upStopBtn" hidden>■ Stop</button><span id="upMsg" class="small"></span></div>
-          <div class="up-bar" hidden><i id="upBar"></i></div>
-          <p class="muted small">Each photo is saved to the Google Drive folder and gets its own new row in the sheet. Sl_No numbers follow the photo dates (oldest first), after the last number already in the sheet. Keep this page open until it says finished.</p>
-        </div>
-      </div>
+    <section class="view" id="view-idresults">
+      <div class="page-head"><h2>Tiger identification results</h2></div>
       <div class="card" id="idCard">
-        <div class="card-h">🐯 Tiger identification results <button class="btn sm" id="idRefresh">🔄 Refresh</button></div>
+        <div class="card-h">🐯 Photos sent for identification <button class="btn sm" id="idRefresh">🔄 Refresh</button></div>
         <div class="up-body">
           <p class="muted small">The ID system picks up new photos every few minutes. <b>Auto-identified</b>: a very strong stripe match with a known tiger (a biologist still spot-checks it). <b>Waiting for biologist</b>: no sure match, a biologist decides in the ID system. When a tiger is decided, its ID is written into the record's Tiger_ID if that was left empty.</p>
           <div class="table-wrap" id="idTable"><p class="muted small">Press Refresh to see results.</p></div>
@@ -295,6 +260,7 @@
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
 <script src="config.js?v=20261210a"></script>
-<script src="app.js?v=20261217"></script>
+<script src="shared.js?v=20261222"></script>
+<script src="app.js?v=20261222"></script>
 </body>
 </html>
