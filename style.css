@@ -433,3 +433,4 @@ body.on-idresults #filterBar { display: none; }
 .up-id input { vertical-align: -2px; margin-right: 4px; }
 #idCard .card-h { display: flex; align-items: center; gap: 10px; }
 #idCard .card-h .btn { margin-left: auto; }
+@media (max-width: 520px) { .masthead { gap: 7px; padding: 10px; } .masthead .logo { width: 42px; height: 42px; } .masthead h1 { font-size: 17px; } }
