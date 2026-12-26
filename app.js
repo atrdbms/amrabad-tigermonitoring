@@ -158,7 +158,6 @@
 
   function ingest(headers, rows) {
     state.headers = headers;
-    state.rawRows = rows;
     const col = {};
     for (const [k, aliases] of Object.entries(CFG.columns)) col[k] = findColumn(headers, aliases);
     // Combined "lat, long" column fallback
@@ -167,6 +166,16 @@
       if (combo) col.combo = combo;
     }
     state.col = col;
+    // only the signed-in officer's own beat, section, range or division (atr-dbms/assets/atr-guard.js)
+    if (window.ATRScope && !ATRScope.all) {
+      rows = rows.filter((r) => {
+        const o = {};
+        ["division", "range", "section", "beat", "lat", "lon"].forEach((k) => (o[k] = col[k] ? r[col[k]] : ""));
+        [o.lat, o.lon] = [parseCoord(o.lat), parseCoord(o.lon)];
+        return ATRScope.covers(o);
+      });
+    }
+    state.rawRows = rows;
 
     state.records = rows.map((r, i) => {
       const g = (k) => (col[k] ? String(r[col[k]] ?? "").trim() : "");
