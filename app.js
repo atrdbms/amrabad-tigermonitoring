@@ -46,10 +46,11 @@
 
   // ---------- sign-in ----------
   const API = CFG.apiUrl || CFG.editApiUrl;
-  // The password is asked every time the page opens: the sign-in is held in memory only, never saved on the
-  // device, and there is no fingerprint sign-in. Records are not kept on the phone either (postPrivate).
+  // No password here: the page opens with the person's ATR-DBMS registration (verified Gmail), which the data service
+  // checks with the login service. Its answer is held in memory only, and records are not kept on the phone (postPrivate).
   let sess = null;
   const MSG_KEY = "atr_signout_msg";
+  const DASHBOARD = "https://atrdbms.github.io/atr-dbms/";
   // Remove what earlier versions saved: the sign-in, the fingerprint password and the offline copy of the records.
   (function forgetSaved() {
     try { ["atr_session", "atr_fp"].forEach((k) => { localStorage.removeItem(k); sessionStorage.removeItem(k); }); } catch (e) { /* storage blocked */ }
@@ -57,19 +58,40 @@
       if (window.ATROffline) [API + '|{"action":"data"}', API + '|{"action":"idStatus"}', API + "|main"].forEach((k) => { if (ATROffline.cacheGet(k)) ATROffline.cachePut(k, ""); });
     } catch (e) { /* older app */ }
   })();
-  // Back button: a page restored from the browser's memory must ask for the password again.
-  window.addEventListener("pageshow", (e) => { if (e.persisted) location.reload(); });
 
+  /** {email, token} of the ATR-DBMS login: from the app, or as the dashboard saved it in this browser. */
+  function registered() {
+    try { return JSON.parse((window.ATRApp ? ATRApp.moduleLogin() : localStorage.getItem("atrDbmsUser")) || "null") || {}; } catch (e) { return {}; }
+  }
+  let joining = null;
+  function signIn() {   // one question at a time, also when two requests find the sign-in ended
+    return joining = joining || (async () => {
+      const u = registered();
+      const out = await postPrivate(API, { action: "staff", email: u.email || "", loginToken: u.token || "" });
+      if (!out.ok) throw Object.assign(new Error(out.error || "Could not open Tiger Monitoring."), { reverify: !!out.reverify });
+      sess = { token: out.token, user: out.user, role: out.role };
+    })().finally(() => { joining = null; });
+  }
   async function api(action, extra = {}) {
-    const out = await postPrivate(API, Object.assign({ action, token: sess && sess.token }, extra));
-    if (out.auth) { signOut(out.error); throw new Error(out.error || "Please sign in again."); }
+    const used = sess && sess.token, send = () => postPrivate(API, Object.assign({ action, token: sess && sess.token }, extra));
+    let out = await send();
+    if (!out.auth) return out;
+    try {
+      if (!sess || sess.token === used) await signIn();
+      out = await send();
+    } catch (err) {
+      if (err.reverify) lock(err.message);
+      throw err;
+    }
+    if (out.auth) { lock(out.error); throw new Error(out.error); }
     return out;
   }
-  function showLogin(msg) {
+  function showStop(msg, reverify) {
     document.body.classList.add("locked");
-    $("#loginMsg").textContent = msg || ""; $("#loginMsg").className = msg ? "small err" : "small";
-    $("#loginPass").value = "";
-    setTimeout(() => $(($("#loginUser").value ? "#loginPass" : "#loginUser")).focus(), 50);
+    $("#loginMsg").textContent = msg; $("#loginMsg").className = "err";
+    // the app asks for the Gmail itself when it starts; in a browser the dashboard does
+    const here = reverify && !window.ATRApp;
+    $("#loginAgain").hidden = here; $("#loginVerify").hidden = !here;
   }
   function unlock(s) {
     document.body.classList.remove("locked");
@@ -77,34 +99,24 @@
     $("#whoami").textContent = "👤 " + s.user;
     switchView((document.querySelector(".menu.active") || {}).dataset?.view || "dashboard");
   }
-  function signOut(msg) {
-    const had = !!sess;
+  function lock(msg) {
     sess = null;
-    if (!had) { showLogin(msg); return; }
-    // reload, so no tiger record stays in the page behind the sign-in screen
-    try { sessionStorage.setItem(MSG_KEY, msg || ""); } catch (e) { /* message only */ }
+    // reload, so no tiger record stays in the page behind the message
+    try { sessionStorage.setItem(MSG_KEY, msg || "Please open Tiger Monitoring again."); } catch (e) { /* message only */ }
     location.reload();
   }
-  async function doLogin(ev) {
-    ev.preventDefault();
-    const msg = $("#loginMsg");
-    if (!API) { msg.textContent = "The data service link is missing in config.js → apiUrl."; msg.className = "small err"; return; }
-    $("#loginBtn").disabled = true; msg.className = "small"; msg.textContent = "Signing in…";
-    try {
-      const u = $("#loginUser").value.trim(), p = $("#loginPass").value;
-      const out = await api("login", { username: u, password: p });
-      if (!out.ok) throw new Error(out.error || "Sign-in failed.");
-      if (out.role === "upload") throw new Error("This account can only upload photos. Please use Tiger photo upload on the ATR-DBMS main window.");
-      finishLogin(out);
-    } catch (err) {
-      msg.textContent = err.message; msg.className = "small err";
-    } finally { $("#loginBtn").disabled = false; }
-  }
-  function finishLogin(out) {
-    sess = { token: out.token, user: out.user, role: out.role, exp: out.exp };
-    $("#loginPass").value = ""; $("#loginMsg").textContent = "";
-    unlock(sess);
+  async function open() {
+    $("#loginMsg").textContent = "Opening…"; $("#loginMsg").className = "";
+    $("#loginAgain").hidden = $("#loginVerify").hidden = true;
+    if (!API) { showStop("The data service link is missing in config.js → apiUrl."); return; }
+    if (window.ATRApp && !ATRApp.moduleLogin) { showStop("Please update the ATR-DBMS app, then open Tiger Monitoring again."); return; }
+    try { await signIn(); } catch (err) { showStop(err.message, !!err.reverify); return; }
     load();
+  }
+  /** Browser: the dashboard asks for the Gmail and its code again, then comes back here. */
+  function verifyAgain() {
+    try { localStorage.removeItem("atrDbmsUser"); localStorage.removeItem("atrDbmsAuth"); sessionStorage.clear(); } catch (e) { /* storage blocked */ }
+    location.href = DASHBOARD + "?next=" + encodeURIComponent(location.href);
   }
 
   // ---------- load ----------
@@ -119,7 +131,7 @@
   }
   async function load() {
     const s = sess;
-    if (!s || !s.token || (s.exp && Date.now() > s.exp)) { signOut(s ? "Your session ended. Please sign in again." : ""); return; }
+    if (!s) return;
     unlock(s);
     setStatus("Loading data from Google Sheet…");
     try {
@@ -1156,8 +1168,8 @@
     state.profileInfo = {};
     wirePhotoModal(); wireBuilders(); wireEditor();
     $("#idRefresh").addEventListener("click", loadIdResults);
-    $("#loginForm").addEventListener("submit", doLogin);
-    $("#logoutBtn").addEventListener("click", () => signOut("You have signed out."));
+    $("#loginAgain").addEventListener("click", open);
+    $("#loginVerify").addEventListener("click", verifyAgain);
     initMaps();
     document.querySelectorAll(".menu[data-view]").forEach((t) => t.addEventListener("click", () => switchView(t.dataset.view)));
     document.querySelectorAll("[data-goto]").forEach((a) => a.addEventListener("click", (e) => { e.preventDefault(); switchView(a.dataset.goto); }));
@@ -1212,7 +1224,7 @@
     }, true);
     let msg = "";
     try { msg = sessionStorage.getItem(MSG_KEY) || ""; sessionStorage.removeItem(MSG_KEY); } catch (e) { /* message only */ }
-    showLogin(msg);
+    if (msg) showStop(msg); else open();
   });
 
   window.__ATR = { state, parseCoord, parseDate, photoLinks, ingest };

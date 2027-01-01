@@ -9,21 +9,19 @@
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css">
 <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.Default.css">
-<link rel="stylesheet" href="style.css?v=20261224a">
+<link rel="stylesheet" href="style.css?v=20270101">
 </head>
 <body class="locked">
 
-<!-- Sign-in screen: nothing is loaded from the database until a staff member signs in -->
+<!-- Shown until the data service has checked the ATR-DBMS registration: nothing is loaded from the database before that -->
 <div id="loginScreen" class="login-screen">
-  <form id="loginForm" class="login-box" autocomplete="off">
+  <div class="login-box">
     <div class="login-t-small">Amrabad Tiger Reserve · Telangana Forest Department</div>
     <h2>Tiger Monitoring Management System</h2>
-    <p class="muted small">Restricted to authorised staff. The password is asked every time this page is opened.</p>
-    <label>Username <input id="loginUser" name="username" autocomplete="off" required></label>
-    <label>Password <input id="loginPass" name="password" type="password" autocomplete="new-password" required></label>
-    <button type="submit" class="btn primary" id="loginBtn">🔒 Sign in</button>
-    <div id="loginMsg" class="small"></div>
-  </form>
+    <div id="loginMsg" role="status">Opening…</div>
+    <button type="button" class="btn primary" id="loginAgain" hidden>Try again</button>
+    <button type="button" class="btn primary" id="loginVerify" hidden>Verify my Gmail</button>
+  </div>
 </div>
 
 <!-- Government strip -->
@@ -56,7 +54,7 @@
   <div class="menu-right">
     <span class="sync" id="status">Connecting to database…</span>
     <button class="menu sync-btn" id="refreshBtn" title="Reload data from Google Sheet">↻ Sync</button>
-    <button class="menu sync-btn" id="logoutBtn" title="Sign out"><span id="whoami"></span> · Sign out</button>
+    <a class="menu sync-btn" href="https://atrdbms.github.io/atr-dbms/" title="Back to the ATR-DBMS dashboard"><span id="whoami"></span> · Dashboard</a>
   </div>
 </nav>
 
@@ -261,7 +259,7 @@
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
 <script src="config.js?v=20261222r"></script>
-<script src="shared.js?v=20261222"></script>
-<script src="app.js?v=20261226a"></script>
+<script src="shared.js?v=20270101"></script>
+<script src="app.js?v=20270101"></script>
 </body>
 </html>

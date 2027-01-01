@@ -1,22 +1,24 @@
 /**
  * Amrabad Tiger Reserve – Tiger Monitoring Management System
- * Data + sign-in service. The website gets ALL its data from here, and only after a
- * staff member signs in with a username and password. The Google Sheet itself stays
- * private (it must NOT be "Published to the web").
+ * Data service. The website gets ALL its data from here, and only for staff registered in ATR-DBMS: there is no
+ * password of its own. The page sends the person's ATR-DBMS login (verified Gmail and its token), and this script
+ * asks the ATR-DBMS login service (LOGIN_API) who that is. The Google Sheet itself stays private (it must NOT be
+ * "Published to the web").
  *
- * Staff accounts live in a tab named "Users" in the same spreadsheet:
- *     Username | Password | Role | Active
- *     admin    | ********  | edit | Yes
- *     dfo      | ********  | view | Yes
- *   Role "edit" can view, edit records and upload photos; role "view" can only view.
+ *   Every registered employee and office login can view. The Admin of ATR-DBMS can also edit.
+ *   Others who may edit, and people who must be kept out, are rows in the tab "Users" of the same spreadsheet:
+ *     Username              | Role | Active
+ *     somebody@gmail.com    | edit | Yes     (the Gmail registered in ATR-DBMS)
+ *     somebody2@gmail.com   | view | No      (cannot open Tiger Monitoring)
+ *   A change there works at once. Old rows without a Gmail, and the Password column, are not used any more.
  *   The "Tiger photo upload" page needs no account: it can only add photos and never receives any tiger record.
  *   Set Active to "No" (or delete the row) to remove someone's access immediately.
  *
- * ONE-TIME SETUP (sheet owner) – see README → "Sign-in and data protection".
+ * SETUP (sheet owner) – see README → "Sign-in and data protection".
  *   1. Open the existing "ATR Tiger Data and Sign-in Service" project on https://script.google.com
  *      and replace all of its code with this file. Save.
- *   2. Choose the function "setupUsersTab" in the toolbar and press Run once. It creates the
- *      Users tab with an "admin" account; the admin password is shown in the execution log.
+ *   2. Choose the function "checkLoginService" in the toolbar, press Run once and allow the permission to connect to
+ *      the login service. The execution log must say OK.
  *   3. Deploy → Manage deployments → ✏ → Version: New version → Deploy
  *      (Execute as: Me · Who has access: Anyone). The web-app URL stays the same.
  *   4. In the Google Sheet: File → Share → Publish to web → Stop publishing (every tab).
@@ -27,14 +29,15 @@
  *   the sync key (run setupIdentification once to create the tab and the key), and writes
  *   each result back: Waiting for biologist / Auto-identified / Confirmed by biologist.
  *
- * Passwords are never stored in this file or on GitHub. Keep the spreadsheet itself
- * shared only with people who may manage accounts.
+ * Keep the spreadsheet itself shared only with people who may manage it.
  */
 
 const SPREADSHEET_ID = '1zp2XweoeTHOcu0cUMAeN7ATfSpjXEQizUDLulQOtdIA'; // Tiger monitoring database
 const SHEET_NAME = 'Sheet1';                     // tab that holds the records
 const PROFILES_SHEET = 'Tiger_Profiles';         // optional tab: Tiger_ID | Profile_Photo_URL | Name | Remarks
-const USERS_SHEET = 'Users';                     // staff accounts (see above)
+const USERS_SHEET = 'Users';                     // who may edit, who is kept out (see above)
+// ATR-DBMS login service: "loginApiUrl" in atr-dbms/app-config.json. Change both together.
+const LOGIN_API = 'https://script.google.com/macros/s/AKfycbwvmGPHFnjDk7HLuOZHKKPa44dZyuRMwQZSj-3gWrCF70ySaoGEfAQZNsj9m9OTT0p-Mw/exec';
 const KEY_COLUMN = 'Sl_No';                      // unique number of each record
 const PHOTO_URL_COLUMN = 'photo_URL';            // link written here after upload
 const PHOTO_NAME_COLUMN = 'Photo';               // file name written here
@@ -50,27 +53,25 @@ const REVIEW_COLUMN = 'Review_Status';           // review of uploaded photos; t
 const REVIEW_BIOLOGIST = 'Pending with biologist'; // every photo from the Tiger photo upload page starts here
 const REVIEW_ADMIN = 'Pending with admin';         // same words as reviewStates in config.js
 const REVIEW_DONE = 'Reviewed';
-const SESSION_HOURS = 12;                        // a sign-in lasts this long
+const SESSION_HOURS = 2;                         // after this the page asks the login service again by itself
 const UPLOAD_MAX_PER_DAY = 2000;                 // photos accepted per day from the Tiger photo upload page (all staff together)
 const UPLOAD_MAX_MB = 6;                         // largest photo accepted there (the page shrinks photos to about 1 MB)
-const MAX_FAILED_LOGINS = 5;                     // after this many wrong passwords…
-const LOCKOUT_MINUTES = 15;                      // …the username is blocked this long
 
 function doGet() {
-  return json_({ ok: true, message: 'ATR Tiger Monitoring service is running. Sign in on the website to see data.' });
+  return json_({ ok: true, message: 'ATR Tiger Monitoring service is running. Open it from the ATR-DBMS dashboard.' });
 }
 
 function doPost(e) {
   let req;
   try { req = JSON.parse(e.postData.contents); } catch (err) { return json_({ ok: false, error: 'Bad request.' }); }
   try {
-    if (req.action === 'login') return json_(login_(req));
+    if (req.action === 'staff') return json_(staff_(req));
     if (req.syncKey !== undefined) return json_(idServer_(req)); // the Tiger Stripes ID server
 
     if (req.scope === 'upload') return json_(uploadOnly_(req)); // Tiger photo upload page: no sign-in, can only add photos
 
     const user = checkToken_(req.token);
-    if (!user) return json_({ ok: false, auth: true, error: 'Please sign in again.' });
+    if (!user) return json_({ ok: false, auth: true, error: 'Please open Tiger Monitoring again.' });
 
     if (req.action === 'data') return json_(readData_(user));
     if (req.action === 'idStatus') return json_(idStatus_());
@@ -84,72 +85,56 @@ function doPost(e) {
   }
 }
 
-// ---------- sign-in ----------
-function login_(req) {
-  const name = String(req.username || '').trim().toLowerCase();
-  const pass = String(req.password || '');
-  if (!name || !pass) return { ok: false, error: 'Enter your username and password.' };
-
-  const cache = CacheService.getScriptCache();
-  const failKey = 'fail_' + name;
-  const fails = Number(cache.get(failKey) || 0);
-  if (fails >= MAX_FAILED_LOGINS) return { ok: false, error: 'Too many wrong attempts. Try again after ' + LOCKOUT_MINUTES + ' minutes.' };
-
-  const u = findUser_(name);
-  if (!u || !u.active || !safeEqual_(u.password, pass)) {
-    cache.put(failKey, String(fails + 1), LOCKOUT_MINUTES * 60);
-    Utilities.sleep(800); // slow down guessing
-    return { ok: false, error: 'Wrong username or password.' };
-  }
-  cache.remove(failKey);
-  if (u.role === 'upload') return { ok: false, error: 'This account cannot open the database. Tiger photo upload needs no password.' };
+// ---------- who is this? ----------
+/** The ATR-DBMS login {email, loginToken} of the page or app → a short sign-in for this service. */
+function staff_(req) {
+  const email = String(req.email || '').trim().toLowerCase(), loginToken = String(req.loginToken || '');
+  if (!email || !loginToken) return { ok: false, reverify: true, error: 'Please verify your Gmail in ATR-DBMS first.' };
+  const who = JSON.parse(UrlFetchApp.fetch(LOGIN_API, { method: 'post', contentType: 'text/plain',
+    payload: JSON.stringify({ action: 'access', email: email, token: loginToken }) }).getContentText());
+  // only the one answer that means yes: an older login service, or an error, never opens the records
+  if (who.ok !== true || who.access !== true) return { ok: false, reverify: !!who.reverify, error: who.error || 'Your ATR-DBMS login could not be checked.' };
+  const user = person_({ email: email, name: String(who.name || email), admin: who.admin === true });
+  if (!user) return { ok: false, error: 'Tiger Monitoring is not open for this login. Contact the office.' };
   const exp = Date.now() + SESSION_HOURS * 3600 * 1000;
-  return { ok: true, token: makeToken_(u, exp), user: u.username, role: u.role, exp: exp };
+  return { ok: true, token: makeToken_(user, exp), user: user.username, role: user.role, exp: exp };
 }
 
-function findUser_(name) {
+/** Adds the role from the Users tab; null when Active is "No" there. Read every time, so a change works at once. */
+function person_(p) {
+  const out = { email: p.email, username: p.name, admin: p.admin, role: p.admin ? 'edit' : 'view' };
   const sh = SpreadsheetApp.openById(SPREADSHEET_ID).getSheetByName(USERS_SHEET);
-  if (!sh) throw new Error('The "' + USERS_SHEET + '" tab is missing. Run setupUsersTab once in Apps Script.');
+  if (!sh) return out;
   const v = sh.getDataRange().getDisplayValues();
   const H = v[0].map(function (h) { return String(h).trim().toLowerCase(); });
-  const ci = { u: H.indexOf('username'), p: H.indexOf('password'), r: H.indexOf('role'), a: H.indexOf('active') };
-  if (ci.u < 0 || ci.p < 0) throw new Error('The Users tab needs columns Username and Password.');
-  for (let i = 1; i < v.length; i++) {
-    if (String(v[i][ci.u]).trim().toLowerCase() !== name) continue;
-    const active = ci.a < 0 ? true : !/^(no|n|false|0|inactive|disabled)$/i.test(String(v[i][ci.a]).trim());
-    const r = ci.r >= 0 ? String(v[i][ci.r]) : '';
-    // role "upload" was used for a short time; it must never open the database
-    const role = /upload/i.test(r) ? 'upload' : /edit|admin/i.test(r) ? 'edit' : 'view';
-    return { username: String(v[i][ci.u]).trim(), password: String(v[i][ci.p]), role: role, active: active && String(v[i][ci.p]) !== '' };
+  const u = H.indexOf('username'), r = H.indexOf('role'), a = H.indexOf('active');
+  for (let i = 1; u >= 0 && i < v.length; i++) {
+    if (String(v[i][u]).trim().toLowerCase() !== p.email) continue;
+    if (a >= 0 && /^(no|n|false|0|inactive|disabled)$/i.test(String(v[i][a]).trim())) return null;
+    if (r >= 0 && /edit|admin/i.test(v[i][r])) out.role = 'edit';
   }
-  return null;
+  return out;
 }
 
-// token = base64(username|expiry|full) . HMAC-SHA256 signature with a secret kept in Script Properties.
-// The account's password is part of what is signed, so changing it ends all its sign-ins at once.
+// token = base64({email, name, admin, exp}) . HMAC-SHA256 signature with a secret kept in Script Properties.
 function secret_() {
   const p = PropertiesService.getScriptProperties();
   let s = p.getProperty('TOKEN_SECRET');
   if (!s) { s = Utilities.getUuid() + Utilities.getUuid() + Utilities.getUuid(); p.setProperty('TOKEN_SECRET', s); }
   return s;
 }
-function sign_(payload, password) {
-  return Utilities.base64EncodeWebSafe(Utilities.computeHmacSha256Signature(payload + '\n' + password, secret_(), Utilities.Charset.UTF_8));
+function sign_(payload) {
+  return Utilities.base64EncodeWebSafe(Utilities.computeHmacSha256Signature('staff\n' + payload, secret_(), Utilities.Charset.UTF_8));
 }
 function makeToken_(u, exp) {
-  const payload = Utilities.base64EncodeWebSafe(u.username + '|' + exp + '|full', Utilities.Charset.UTF_8);
-  return payload + '.' + sign_(payload, u.password);
+  const payload = Utilities.base64EncodeWebSafe(JSON.stringify({ email: u.email, name: u.username, admin: u.admin, exp: exp }), Utilities.Charset.UTF_8);
+  return payload + '.' + sign_(payload);
 }
 function checkToken_(token) {
   const parts = String(token || '').split('.');
-  if (parts.length !== 2) return null;
-  let body;
-  try { body = Utilities.newBlob(Utilities.base64DecodeWebSafe(parts[0])).getDataAsString(); } catch (err) { return null; }
-  const m = body.match(/^(.*)\|(\d+)\|full$/);
-  if (!m || Date.now() > Number(m[2])) return null;
-  const u = findUser_(m[1].toLowerCase()); // re-checked every time, so removing a user works at once
-  if (!u || !u.active || !safeEqual_(sign_(parts[0], u.password), parts[1])) return null;
-  return u.role === 'upload' ? null : u;
+  if (parts.length !== 2 || !safeEqual_(sign_(parts[0]), parts[1])) return null;
+  const p = JSON.parse(Utilities.newBlob(Utilities.base64DecodeWebSafe(parts[0])).getDataAsString());
+  return Date.now() > Number(p.exp) ? null : person_(p);
 }
 function safeEqual_(a, b) {
   a = String(a); b = String(b);
@@ -638,16 +623,11 @@ function json_(o) {
 }
 
 // ---------- run once by hand ----------
-/** Creates the Users tab with an "admin" account. The password appears in the execution log. */
-function setupUsersTab() {
-  const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
-  if (ss.getSheetByName(USERS_SHEET)) { console.log('The Users tab already exists – add or change accounts there.'); return; }
-  const sh = ss.insertSheet(USERS_SHEET);
-  const pw = Utilities.getUuid().replace(/-/g, '').slice(0, 12);
-  sh.getRange(1, 1, 2, 4).setValues([['Username', 'Password', 'Role', 'Active'], ['admin', pw, 'edit', 'Yes']]);
-  sh.getRange(1, 1, 1, 4).setFontWeight('bold');
-  sh.setFrozenRows(1);
-  console.log('Users tab created. Sign in on the website as  admin  with password  ' + pw);
+/** Allows this script to ask the ATR-DBMS login service, and checks that the service knows the question. */
+function checkLoginService() {
+  const r = JSON.parse(UrlFetchApp.fetch(LOGIN_API, { method: 'post', contentType: 'text/plain',
+    payload: JSON.stringify({ action: 'access', email: 'nobody@example.com', token: 'x' }) }).getContentText());
+  console.log(r.reverify ? 'OK: the login service answers.' : 'PROBLEM: put the new LoginLog.gs in the login service first. (' + r.error + ')');
 }
 
 /**
@@ -671,8 +651,8 @@ function setupIdentification() {
   console.log('ID_Queue tab is ready. Sync key for the ID server (ATR_SHEET_SYNC_KEY):  ' + k);
 }
 
-/** Signs everyone out at once (e.g. if a password leaked). */
+/** Signs everyone out at once (the pages sign in again by themselves with the ATR-DBMS login). */
 function signOutEveryone() {
   PropertiesService.getScriptProperties().deleteProperty('TOKEN_SECRET');
-  console.log('All sign-ins cancelled. Everyone must sign in again.');
+  console.log('All sign-ins cancelled. Open pages check the ATR-DBMS login again.');
 }

@@ -71,13 +71,13 @@ window.ATR_SHARED = (function () {
 
   // Sends a request to the Apps Script service without leaving a copy on the phone. The ATR-DBMS Android
   // app wraps fetch(url, {body}) to save answers for offline use; a Request object is passed straight through.
-  // Use it for passwords and tiger records.
+  // Use it for the login and tiger records.
   async function postPrivate(url, body) {
     let res;
     try {
       res = await fetch(new Request(url, { method: "POST", cache: "no-store",
         headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify(body) }));
-    } catch (e) { throw new Error("No internet connection. The password is checked online, so please connect and try again."); }
+    } catch (e) { throw new Error("No internet connection. Tiger Monitoring needs internet, so please connect and try again."); }
     return res.json();
   }
 

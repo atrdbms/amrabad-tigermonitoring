@@ -1,6 +1,6 @@
 # Amrabad Tiger Reserve – Tiger Monitoring Management System
 
-A static website (no server, no database). Staff sign in with a username and password;
+A static website (no server, no database). It opens with the ATR-DBMS registration, without a password of its own;
 the page then reads the Google Sheet live through a small Google Apps Script service, so new
 rows in the sheet show up automatically. Without signing in, no data is sent to the browser.
 
@@ -96,39 +96,34 @@ The Abstract Reports page has three tabs, all following the current filters:
   folder) and list them in `config.js` → `kmlLayers`, e.g. `{ name: "Beats", url: "kml/ATR_beats.kml" }`.
 
 ## Sign-in and data protection
-The website shows only a sign-in screen until a staff member signs in. All records come from
-the Apps Script service (`apps-script/Code.gs`), which checks the username and password on
-Google's side before sending anything. The Google Sheet is **not** published to the web, so
-the data cannot be opened by anyone who just has the website link.
+Tiger Monitoring has **no password of its own**. It opens after the ATR-DBMS login, for staff registered in ATR-DBMS
+(verified Gmail, name in the Employee Database) and for office logins. The Apps Script service (`apps-script/Code.gs`)
+asks the ATR-DBMS login service who the person is before it sends anything, so the data cannot be opened by someone
+who only has the website link. The Google Sheet is **not** published to the web.
 
-**Accounts** are rows in a tab named **Users** in the Google Sheet:
-
-| Username | Password | Role | Active |
-|---|---|---|---|
-| admin | (long password) | edit | Yes |
-| dfo | (long password) | view | Yes |
-
-- *edit* can view, edit records and upload photos; *view* can only view and export.
-- To remove someone, set **Active** to `No` or delete the row. It takes effect on their next click.
-- **The password is asked every time Tiger Monitoring is opened or reloaded.** Nothing is remembered on the device and there
-  is no fingerprint sign-in. An open page signs out after 12 hours.
+- Everyone registered can **view**. The ATR-DBMS **Admin** can also **edit**.
+- Refused: a name that the office stopped ("No access" tab of the Login Log), and a person who added their own
+  details at login, until the office has checked and saved that record in the Employee Database.
+- Each officer sees only their own area on the page (ATR-DBMS rule).
 - Tiger Monitoring needs internet: records are not kept on the phone for offline use.
-- Changing a password ends every sign-in made with the old one.
-- 5 wrong passwords lock that username for 15 minutes.
-- To sign everyone out at once (e.g. a password leaked): in Apps Script run `signOutEveryone`.
-- Share the Google Sheet itself only with the people who manage accounts, since it holds the passwords.
 
-**One-time setup (about 5 minutes, done by the sheet owner):**
-1. Go to **https://script.google.com**, open the *ATR Tiger Data and Sign-in Service* project (or create a new
-   project with that name) and replace all of its code with `apps-script/Code.gs`. Click **Save** (💾).
-2. In the toolbar choose the function **setupUsersTab** and press **Run**. It creates the *Users* tab
-   with an `admin` account and prints the admin password in the *Execution log*. Add more staff rows there.
-3. **Deploy → Manage deployments → ✏ → Version: New version → Deploy**
-   (for a new project: **Deploy → New deployment → Web app**, *Execute as*: **Me**,
-   *Who has access*: **Anyone**, then **Authorize access** → *Advanced → Go to … (unsafe)* → **Allow**).
-4. The web-app link (ends with `/exec`) goes in `config.js` → `apiUrl` (already filled in).
-5. In the Google Sheet: **File → Share → Publish to web → Stop publishing**. Do this for every tab
-   that was published. This switches off the old public CSV link.
+**Who else may edit, and who is kept out**, are rows in the tab **Users** of the Google Sheet. Username is the Gmail
+registered in ATR-DBMS; a change works at once:
+
+| Username | Role | Active |
+|---|---|---|
+| biologist@gmail.com | edit | Yes |
+| somebody@gmail.com | view | No |
+
+Old rows with a username and password are not used any more and can be deleted, with the Password column.
+
+**Setup after a change of the sign-in code (sheet owner):**
+1. First publish `apps-script/LoginLog.gs` of the atr-dbms repository (action "access") in the login service.
+2. On **https://script.google.com** open the *ATR Tiger Data and Sign-in Service* project, replace all of its code with
+   `apps-script/Code.gs` and **Save**.
+3. Choose the function **checkLoginService**, press **Run** and allow the permission. The log must say OK.
+4. **Deploy → Manage deployments → ✏ → Version: New version → Deploy** (*Execute as*: **Me**, *Who has access*: **Anyone**).
+   The link in `config.js` → `apiUrl` stays the same.
 
 What stays public: the page design and code (this repository is public), and the boundary KML files
 in the `kml` folder. Photos uploaded through the site are shared as "anyone with the link"; their links
@@ -139,7 +134,7 @@ Staff with the *edit* role can edit any record, add a new record, or upload a ph
 (✏ button in the Records table, **✏ Edit details / 📷 Add photo** in a map popup, **➕ Add new record**
 on the Records page). Changes are written into the Google Sheet and photos are saved in the Drive
 folder *Tiger monitoring database_Images*, with the link written into `photo_URL`.
-Accounts with the *view* role do not see the edit buttons, and the service refuses their edits.
+People who may only view do not see the edit buttons, and the service refuses their edits.
 
 If you change `Code.gs` later: **Deploy → Manage deployments → ✏ → Version: New version → Deploy** (the URL stays the same).
 
