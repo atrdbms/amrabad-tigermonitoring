@@ -276,9 +276,11 @@ table.pivot tr.tot td, table.pivot td:last-child { font-weight: 700; background:
 #customOut, #pivotOut { margin-top: 4px; }
 
 @media print {
-  body[data-print="custom"] .rpane:not([data-r="custom"]), body[data-print="pivot"] .rpane:not([data-r="pivot"]),
+  body[data-print="daily"] .rpane:not([data-r="daily"]), body[data-print="custom"] .rpane:not([data-r="custom"]), body[data-print="pivot"] .rpane:not([data-r="pivot"]),
   body[data-print="abstract"] .rpane:not([data-r="abstract"]) { display: none !important; }
-  body[data-print="custom"] .rpane[data-r="custom"], body[data-print="pivot"] .rpane[data-r="pivot"], body[data-print="abstract"] .rpane[data-r="abstract"] { display: block !important; }
+  body[data-print="daily"] table.daily { font-size: 8.5px; }
+  body[data-print="daily"] table.daily th, body[data-print="daily"] table.daily td { padding: 3px 4px; white-space: normal; }
+  body[data-print="daily"] .rpane[data-r="daily"], body[data-print="custom"] .rpane[data-r="custom"], body[data-print="pivot"] .rpane[data-r="pivot"], body[data-print="abstract"] .rpane[data-r="abstract"] { display: block !important; }
   .rtabs, .builder, .modal { display: none !important; }
 }
 @media (max-width: 900px) { .bld, .pivot-opts { grid-template-columns: 1fr; } }
@@ -287,6 +289,15 @@ table.pivot tr.tot td, table.pivot td:last-child { font-weight: 700; background:
 .rep-head img { border-radius: 50%; object-fit: cover; }
 
 .rtype-bar { display: flex; align-items: center; gap: 12px; padding: 10px 14px; flex-wrap: wrap; }
+.d-nav { display: inline-flex; gap: 4px; }
+.d-nav input { padding: 7px 10px; border: 2px solid var(--g600); border-radius: 6px; font: inherit; font-weight: 600; }
+table.daily th { white-space: normal; vertical-align: bottom; }
+table.daily th, table.daily td { padding-left: 7px; padding-right: 7px; }
+table.daily td { white-space: nowrap; }
+table.daily td.im { text-align: center; font-weight: 600; color: #fff; background: #002060 !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+table.daily td.im.no { background: #c8102e !important; }
+.d-key { display: inline-block; width: 12px; height: 12px; margin: 0 4px -1px 10px; background: #002060; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.d-key.no { background: #c8102e; }
 .rtype-bar label { font-weight: 800; color: var(--g800); }
 .rtype-bar select { min-width: 340px; padding: 8px 10px; border: 2px solid var(--g600); border-radius: 6px; font: inherit; font-weight: 600; color: var(--g900); background: #f1f8ee; }
 

@@ -73,8 +73,12 @@ Each tiger card shows, in this order of priority:
 4. Otherwise the latest record photo of that tiger.
 
 ## Reports
-The Abstract Reports page has three tabs, all following the current filters:
+The Abstract Reports page has four tabs, all following the current filters:
 - **Abstract report** – fixed summary tables (tiger-, range-, beat-, month-wise, year × month, etc.).
+- **Daily tiger report** – choose a date: one line for each tiger, place and kind of evidence of that day, with the dates of
+  that tiger's last evidence and last image *before* that day. The image date is blue when the day's evidence is an image and
+  red when it is not. Print / PDF, Excel and CSV. Year and Month filters are not used here. The time comes from the sheet
+  column `Time` (added by `apps-script/Code.gs`; the Tiger photo upload page fills it from the photo).
 - **Custom report** – tick the columns you want, choose sort order, then Excel / CSV / Print-PDF.
   Default ticked columns are set in `config.js` → `customDefaultColumns`.
 - **Pivot abstract** – count records or individual tigers by any two columns (e.g. Range × Year).

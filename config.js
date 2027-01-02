@@ -76,6 +76,8 @@ window.ATR_CONFIG = {
     evidence: ["Tiger_evid", "Tiger Evidence", "Evidence", "Evidence Type"],
     review:   ["Review_Status", "Review Status", "Review"],
     date:     ["Date", "Date of Capture", "Capture Date", "Observation Date", "Date of Observation", "Timestamp"],
+    time:     ["Time", "Time of Capture", "Capture Time"],
+    location: ["Location", "Location Name", "Place"],
   },
 
   // Filters shown in the filter bar, in this order.

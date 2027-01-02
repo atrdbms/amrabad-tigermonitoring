@@ -9,7 +9,7 @@
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css">
 <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.Default.css">
-<link rel="stylesheet" href="style.css?v=20270101">
+<link rel="stylesheet" href="style.css?v=20270102d">
 </head>
 <body class="locked">
 
@@ -123,6 +123,7 @@
       </div>
       <div class="rtabs no-print">
         <button class="rtab on" data-r="abstract">Abstract report</button>
+        <button class="rtab" data-r="daily">Daily tiger report</button>
         <button class="rtab" data-r="custom">Custom report (choose columns)</button>
         <button class="rtab" data-r="pivot">Pivot abstract (rows × columns)</button>
       </div>
@@ -133,6 +134,19 @@
           <span class="muted small">Current filters are applied · use Print / PDF, Excel or CSV above</span>
         </div>
         <div id="report"></div>
+      </div>
+
+      <div class="rpane" data-r="daily" hidden>
+        <div class="card builder no-print rtype-bar">
+          <label for="dDate">📅 Report date</label>
+          <span class="d-nav"><button class="btn" id="dPrev" title="Day before" aria-label="Day before">◀</button><input type="date" id="dDate"><button class="btn" id="dNext" title="Next day" aria-label="Next day">▶</button></span>
+          <button class="btn" id="dLast">Latest day with evidence</button>
+          <button class="btn primary" id="dPrint">🖨 Print / PDF</button>
+          <button class="btn" id="dXlsx">⬇ Excel</button>
+          <button class="btn" id="dCsv">⬇ CSV</button>
+          <span class="muted small">Filters are applied, except Year and Month</span>
+        </div>
+        <div id="dailyOut"></div>
       </div>
 
       <div class="rpane" data-r="custom" hidden>
@@ -258,8 +272,8 @@
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
-<script src="config.js?v=20261222r"></script>
+<script src="config.js?v=20270102d"></script>
 <script src="shared.js?v=20270101"></script>
-<script src="app.js?v=20270101"></script>
+<script src="app.js?v=20270102d"></script>
 </body>
 </html>
