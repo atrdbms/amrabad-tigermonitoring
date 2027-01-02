@@ -472,6 +472,54 @@
     clearAll(`✔ ${msg}${others ? ` ${others} other photo${others === 1 ? " was" : "s were"} not saved.` : ""} You can choose the next photos now.`, true);
   }
 
+  // ---------- drag and drop: photos or whole folders (sub-folders included) dropped on Step 1 ----------
+  async function droppedFiles(dt) {
+    // the entries must be taken before the first await: the browser empties the drop after that
+    const entries = [...dt.items].filter((it) => it.kind === "file").map((it) => (it.webkitGetAsEntry ? it.webkitGetAsEntry() : null));
+    const plain = [...dt.files];
+    if (!entries.length || entries.some((x) => !x)) return plain;
+    const out = [];
+    async function walk(entry) {
+      if (entry.isFile) { out.push(await new Promise((ok, no) => entry.file(ok, no))); return; }
+      const reader = entry.createReader();
+      for (;;) { // a folder is given in parts of 100
+        const part = await new Promise((ok, no) => reader.readEntries(ok, no));
+        if (!part.length) return;
+        for (const x of part) await walk(x);
+      }
+    }
+    for (const x of entries) await walk(x);
+    return out;
+  }
+  function wireDrop() {
+    const zone = $("#upStep1"), hasFiles = (e) => !!e.dataTransfer && [...e.dataTransfer.types].includes("Files");
+    let reading = false;
+    const inZone = (e) => zone.contains(e.target) && !up.busy && !reading;
+    // on the whole page, so a photo dropped beside Step 1 does not open in place of this page
+    document.addEventListener("dragover", (e) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      const on = inZone(e);
+      e.dataTransfer.dropEffect = on ? "copy" : "none";
+      zone.classList.toggle("up-over", on);
+    });
+    document.addEventListener("dragleave", (e) => { if (!e.relatedTarget) zone.classList.remove("up-over"); });
+    document.addEventListener("drop", async (e) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault(); zone.classList.remove("up-over");
+      if (!inZone(e)) return;
+      reading = true;
+      try {
+        const files = droppedFiles(e.dataTransfer);
+        $("#upPickMsg").classList.remove("up-done"); $("#upPickMsg").textContent = "Reading what you dropped…";
+        const list = await files;
+        if (list.length) await pickFiles(list); else $("#upPickMsg").textContent = "No JPG photos were found in what you dropped.";
+      } catch (err) {
+        $("#upPickMsg").textContent = "Could not read what you dropped. Please use the Choose buttons.";
+      } finally { reading = false; }
+    });
+  }
+
   function wireUpload() {
     ["#upFolder", "#upFiles"].forEach((s) => $(s).addEventListener("change", (e) => { pickFiles(e.target.files); e.target.value = ""; }));
     $("#upTable").addEventListener("change", onUploadEdit);
@@ -502,10 +550,11 @@
   document.addEventListener("DOMContentLoaded", () => {
     $("#lightbox").addEventListener("click", (e) => { if (e.target.matches(".lightbox, .lb-close")) $("#lightbox").hidden = true; });
     if (window.ATRApp) { // Android's picker cannot open a whole folder
+      $("#upDrop").hidden = true;
       $("#upFolder").closest("label").hidden = true;
       const l = $("#upFiles").closest("label"); l.firstChild.textContent = "🖼 Choose photos"; l.classList.add("primary");
     }
-    wireUpload();
+    wireUpload(); wireDrop();
     try { localStorage.removeItem("atr_upload_session"); } catch (e) { /* sign-in of an earlier version */ }
     loadInfo();
   });

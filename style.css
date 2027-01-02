@@ -390,6 +390,9 @@ body.role-view .edit-only { display: none !important; }
 .up-body { padding: 12px 14px; }
 .toolbar.wrap { flex-wrap: wrap; }
 .up-pick { cursor: pointer; }
+.up-drop { margin: 10px 0; padding: 22px 14px; border: 2px dashed #b9c7b2; border-radius: 10px; background: #fbfcfa; color: var(--muted); font-size: 14px; text-align: center; }
+.up-over .up-drop { border-color: var(--g600); background: #e8f5e3; color: var(--g600); font-weight: 700; }
+@media (hover: none) and (pointer: coarse) { .up-drop { display: none; } } /* nothing to drag on a phone */
 .up-sum { font-weight: 600; font-size: 12.5px; color: var(--muted); }
 .up-fill { display: grid; grid-template-columns: 1fr 1.6fr; gap: 12px; margin-bottom: 12px; font-size: 12.5px; }
 .up-fill > div { background: #fbfcfa; border: 1px dashed #b9c7b2; border-radius: 8px; padding: 8px 10px; }
