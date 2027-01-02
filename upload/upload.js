@@ -158,7 +158,7 @@
     return {
       date: c.date, monthCode: find(/^month_?code$/i), month: c.month, year: c.year,
       evid: c.evidence, tiger: c.tigerId, division: c.division, range: c.range, section: c.section, beat: c.beat,
-      block: c.block, compt: c.compt, location: find(/^location$/i), lat: c.lat, lon: c.lon, remarks: find(/^remarks?$/i),
+      block: c.block, compt: c.compt, location: find(/^location$/i), lat: c.lat, lon: c.lon, time: c.time, remarks: find(/^remarks?$/i),
     };
   }
   const UP_COLS = [
@@ -223,7 +223,7 @@
       const lat = ex.lat, lon = ex.lon;
       const row = {
         file: f, name: f.webkitRelativePath || f.name, time: d ? d.time : "", key: fileKey(f), hash,
-        v: { date: fmtDate(d), lat: isFinite(lat) ? lat.toFixed(5) : "", lon: isFinite(lon) ? lon.toFixed(5) : "", tiger: "", evid: "CT_image", location: "", remarks: "" },
+        v: { date: fmtDate(d), lat: isFinite(lat) ? lat.toFixed(5) : "", lon: isFinite(lon) ? lon.toFixed(5) : "", tiger: "", evid: "CT_image", time: d ? d.time.slice(0, 5) : "", location: "", remarks: "" },
         sel: true, saved: "", err: "",
       };
       Object.assign(row.v, lookupPlace(layers, lat, lon));

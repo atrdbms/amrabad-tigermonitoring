@@ -305,6 +305,7 @@
     renderMaps(fit);
     renderProfiles();
     renderReport();
+    renderDaily();
     renderCustom();
     renderPivot();
     renderRecords();
@@ -891,10 +892,78 @@
     if (sk) list.sort((a, b) => dir * natural(a.raw[sk] ?? "", b.raw[sk] ?? "")); else if (dir < 0) list.reverse();
     return { cols, list };
   }
-  function letterhead(title) {
+  function letterhead(title, selection) {
     const B = CFG.branding, now = new Date().toLocaleString("en-IN", { dateStyle: "long", timeStyle: "short" });
     return `<div class="rep-head"><img src="${$("#logoLeft").src}" alt=""><div><div class="rh-s">${esc(B.govLine)}</div><h2>${esc(B.titleSmall)}</h2><h4>${esc(title)}</h4></div><img src="${$("#logoRight").src}" alt=""></div>
-      <table class="rep-meta"><tr><th>Selection</th><td>${esc(filterSummary())}</td><th>Generated</th><td>${esc(now)}</td></tr></table>`;
+      <table class="rep-meta"><tr><th>Selection</th><td>${esc(selection || filterSummary())}</td><th>Generated</th><td>${esc(now)}</td></tr></table>`;
+  }
+
+  // ---------- daily tiger report ----------
+  const DAILY_HEADS = ["Date", "Tiger ID", "Division", "Range", "Section", "Beat", "Compt No.", "Location", "Latitude", "Longitude",
+    "Tiger Evidence", "Tiger Evidence last reported", "Date of last image captured", "Time"];
+  const two = (n) => String(n).padStart(2, "0");
+  const keyOf = (iso) => +String(iso).replace(/-/g, "");              // "2026-12-01" → 20261201, as in sortKey
+  const isoOf = (k) => `${Math.floor(k / 10000)}-${two(Math.floor(k / 100) % 100)}-${two(k % 100)}`;
+  const dmy = (k) => (k ? isoOf(k).split("-").reverse().join("-") : "–");
+  const dayText = (k) => `${two(k % 100)}-${MONTHS[(Math.floor(k / 100) % 100) - 1].slice(0, 3)}-${String(Math.floor(k / 10000)).slice(2)}`;
+  const hasDay = (r) => r.sortKey % 100 > 0;                           // month-only records have no day
+  const isImage = (r) => (r.evidence ? /image|camera/i.test(r.evidence) : r.hasPhoto);
+  // minutes after midnight, from "18:05", "18:05:30", "6:05 PM"; -1 = no time in the sheet
+  function minutes(v) {
+    const m = String(v ?? "").match(/(\d{1,2})[:.](\d{2})(?:[:.]\d{2})?\s*([ap])?/i);
+    if (!m) return -1;
+    const h = m[3] ? (+m[1] % 12) + (/p/i.test(m[3]) ? 12 : 0) : +m[1];
+    return h < 24 && +m[2] < 60 ? h * 60 + +m[2] : -1;
+  }
+  const clock = (n) => (n < 0 ? "" : `${two(Math.floor(n / 60) % 12 || 12)}:${two(n % 60)} ${n < 720 ? "AM" : "PM"}`);
+  const dailyFilters = () => ({ ...state.filters, year: "", month: "" });
+  function dailyData() {
+    const day = keyOf($("#dDate").value), f = dailyFilters(), T = state.col.time, L = state.col.location, rows = new Map();
+    state.records.filter((r) => r.sortKey === day && matches(r, null, f)).forEach((r) => {
+      const t = T ? minutes(r.raw[T]) : -1, place = L ? String(r.raw[L] ?? "").trim() : "";
+      const kind = isImage(r) ? "Image" : r.evidence || "Not recorded";
+      // several photos of one tiger at one place are one line, with the first time; photos not identified yet stay separate
+      const key = r.tigerId ? [r.tigerId, r.beat, r.compt, place, kind].join("\u0001").toLowerCase() : "#" + r.i;
+      const old = rows.get(key);
+      if (old) { if (t >= 0 && (old.t < 0 || t < old.t)) old.t = t; return; }
+      const before = r.tigerId ? state.records.filter((x) => x.tigerId === r.tigerId && hasDay(x) && x.sortKey < day) : [];
+      const last = (l) => l.reduce((a, x) => Math.max(a, x.sortKey), 0);
+      rows.set(key, { r, t, place, kind, image: isImage(r), lastEvid: last(before), lastImage: last(before.filter(isImage)) });
+    });
+    return [...rows.values()].sort((a, b) => natural(a.r.division, b.r.division) || natural(a.r.range, b.r.range) || natural(a.r.tigerId || "~", b.r.tigerId || "~"))
+      .map((o) => ({ image: o.image, lastImage: o.lastImage, cells: [dayText(day), o.r.tigerId || "Not identified", o.r.division, o.r.range, o.r.section, o.r.beat, o.r.compt, o.place,
+        o.r.hasCoord ? o.r.lat.toFixed(5) : "", o.r.hasCoord ? o.r.lon.toFixed(5) : "", o.kind, dmy(o.lastEvid), dmy(o.lastImage), clock(o.t)] }));
+  }
+  function dailySelection() {
+    const p = filterParts().filter(([a]) => a !== CFG.labels.year && a !== CFG.labels.month).map(([a, b]) => `${a}: ${b}`);
+    return [`Date: ${dmy(keyOf($("#dDate").value))}`, ...p].join(" · ");
+  }
+  const todayIso = () => { const d = new Date(); return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`; };
+  function renderDaily() {
+    if (!$("#dDate").value) $("#dDate").value = todayIso();
+    const day = keyOf($("#dDate").value), rows = dailyData();
+    const body = rows.map((x) => `<tr>${x.cells.map((c, i) => `<td${i === 12 && x.lastImage ? ` class="im${x.image ? "" : " no"}"` : ""}>${i === 1 ? `<b>${esc(c)}</b>` : esc(c)}</td>`).join("")}</tr>`).join("");
+    $("#dailyOut").innerHTML = `<div class="paper">${letterhead("Daily tiger report – " + dayText(day), dailySelection())}
+      ${rows.length ? `<div class="table-wrap"><table class="data daily"><thead><tr>${DAILY_HEADS.map((h) => `<th>${esc(h)}</th>`).join("")}</tr></thead><tbody>${body}</tbody></table></div>
+      <p class="muted small">Last evidence and last image are those before this date. Last image:<i class="d-key"></i>evidence of this day is an image<i class="d-key no"></i>evidence of this day is not an image</p>`
+      : `<p class="muted">No tiger evidence is entered for ${dmy(day)}.</p>`}
+      <div class="signs"><div>Prepared by</div><div>Verified by<br><small>Field Director, Amrabad Tiger Reserve</small></div></div></div>`;
+  }
+  function wireDaily() {
+    const d = $("#dDate"), name = () => `ATR_daily_tiger_report_${d.value}`;
+    const aoa = () => [DAILY_HEADS, ...dailyData().map((x) => x.cells)];
+    const move = (n) => { const [y, m, a] = d.value.split("-").map(Number), t = new Date(Date.UTC(y, m - 1, a + n)); d.value = t.toISOString().slice(0, 10); renderDaily(); };
+    d.addEventListener("change", renderDaily);
+    $("#dPrev").onclick = () => move(-1);
+    $("#dNext").onclick = () => move(1);
+    $("#dLast").onclick = () => {
+      const f = dailyFilters(), now = keyOf(todayIso());
+      const k = state.records.reduce((a, r) => (hasDay(r) && r.sortKey <= now && r.sortKey > a && matches(r, null, f) ? r.sortKey : a), 0);
+      if (k) { d.value = isoOf(k); renderDaily(); }
+    };
+    $("#dXlsx").onclick = () => saveFile(aoa(), name(), false, dailySelection());
+    $("#dCsv").onclick = () => saveFile(aoa(), name(), true);
+    $("#dPrint").onclick = () => printPane("daily");
   }
   function renderCustom() {
     if (!customOn) return;
@@ -927,13 +996,13 @@
       <tbody>${t.rows.map((r, i) => `<tr class="${i === t.rows.length - 1 ? "tot" : ""}">${r.map((c) => `<td>${esc(c)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>
       <div class="signs"><div>Prepared by</div><div>Verified by<br><small>Field Director, Amrabad Tiger Reserve</small></div></div></div>`;
   }
-  function saveFile(aoa, name, csv) {
+  function saveFile(aoa, name, csv, selection) {
     if (csv) {
       const blob = new Blob(["\ufeff" + Papa.unparse(aoa)], { type: "text/csv;charset=utf-8" });
       const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(blob), download: name + ".csv" }); document.body.appendChild(a); a.click(); a.remove();
     } else {
       const wb = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([[CFG.branding.titleSmall + " – " + CFG.branding.titleMain], ["Selection", filterSummary()], [], ...aoa]), "Report");
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([[CFG.branding.titleSmall + " – " + CFG.branding.titleMain], ["Selection", selection || filterSummary()], [], ...aoa]), "Report");
       XLSX.writeFile(wb, name + ".xlsx");
     }
   }
@@ -943,6 +1012,7 @@
   }
   window.addEventListener("afterprint", () => { document.body.dataset.print = ""; });
   function wireBuilders() {
+    wireDaily();
     $("#rType").addEventListener("change", renderReport);
     document.querySelectorAll(".rtab").forEach((b) => b.addEventListener("click", () => {
       document.querySelectorAll(".rtab").forEach((x) => x.classList.toggle("on", x === b));
