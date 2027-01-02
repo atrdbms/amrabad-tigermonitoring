@@ -947,7 +947,7 @@
       ${rows.length ? `<div class="table-wrap"><table class="data daily"><thead><tr>${DAILY_HEADS.map((h) => `<th>${esc(h)}</th>`).join("")}</tr></thead><tbody>${body}</tbody></table></div>
       <p class="muted small">Last evidence and last image are those before this date. Last image:<i class="d-key"></i>evidence of this day is an image<i class="d-key no"></i>evidence of this day is not an image</p>`
       : `<p class="muted">No tiger evidence is entered for ${dmy(day)}.</p>`}
-      <div class="signs"><div>Prepared by</div><div>Verified by<br><small>Field Director, Amrabad Tiger Reserve</small></div></div></div>`;
+      <div class="signs"><div>Prepared by</div><div>Verified by<br>${esc(CFG.dailyVerifiedBy.name)}<br><small>${esc(CFG.dailyVerifiedBy.post)}</small></div></div></div>`;
   }
   function wireDaily() {
     const d = $("#dDate"), name = () => `ATR_daily_tiger_report_${d.value}`;

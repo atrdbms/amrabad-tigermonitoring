@@ -34,6 +34,9 @@ window.ATR_CONFIG = {
   profilePhotos: {
   },
 
+  // "Verified by" at the foot of the Daily tiger report (the other reports are verified by the Field Director).
+  dailyVerifiedBy: { name: "Dr M. Ravikanth", post: "Biologist, Amrabad Tiger Reserve" },
+
   // Columns ticked by default in the custom report builder.
   customDefaultColumns: ["Sl_No", "Date", "Tiger_ID", "Tiger_evid", "Division", "Range", "Section", "Beat", "Compt_No", "Latitude", "Longitude", "photo_URL"],
 
