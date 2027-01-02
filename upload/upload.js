@@ -22,6 +22,7 @@
       const out = await api("photoInfo");
       if (!out.ok) throw new Error(out.error || "Could not connect to the sheet.");
       info = out; $("#upPickMsg").textContent = "";
+      $("#upWho").hidden = !uploadColumns().uploader; // not before the script has the column to keep it in
       return true;
     } catch (err) {
       $("#upPickMsg").textContent = /fetch/i.test(err.message) ? "No internet. Open this page once with internet, then it also works offline." : err.message;
@@ -159,10 +160,11 @@
       date: c.date, monthCode: find(/^month_?code$/i), month: c.month, year: c.year,
       evid: c.evidence, tiger: c.tigerId, division: c.division, range: c.range, section: c.section, beat: c.beat,
       block: c.block, compt: c.compt, location: find(/^location$/i), lat: c.lat, lon: c.lon, time: c.time, remarks: find(/^remarks?$/i),
+      uploader: find(/^uploaded_?by$/i), post: find(/^designation$/i),
     };
   }
   const UP_COLS = [
-    ["date", "Date", "w-m"], ["lat", "Latitude", "w-m"], ["lon", "Longitude", "w-m"], ["tiger", "Tiger_ID", "w-m"], ["evid", "Tiger_evid", "w-m"],
+    ["date", "Date", "w-m"], ["time", "Time", "w-s"], ["lat", "Latitude", "w-m"], ["lon", "Longitude", "w-m"], ["tiger", "Tiger_ID", "w-m"], ["evid", "Tiger_evid", "w-m"],
     ["division", "Division", "w-m"], ["range", "Range", "w-m"], ["section", "Section", "w-m"], ["beat", "Beat", "w-l"], ["block", "Block", "w-m"],
     ["compt", "Compt_No", "w-s"], ["location", "Location", "w-l"], ["remarks", "Remarks", "w-l"],
   ];
@@ -186,8 +188,8 @@
     return [...new Uint8Array(await crypto.subtle.digest("SHA-256", data))].map((x) => x.toString(16).padStart(2, "0")).join("");
   }
   // Block photos that are already saved (any device), or chosen twice now.
-  async function markRepeats(rows) {
-    const here = doneFiles(), first = new Set();
+  async function markRepeats(rows, before) {
+    const here = doneFiles(), first = new Set(before.map((r) => r.hash).filter(Boolean));
     rows.forEach((r) => { if (!r.hash) return; if (first.has(r.hash)) r.dup = TWICE; first.add(r.hash); });
     const ask = rows.filter((r) => r.hash && !r.dup);
     for (let i = 0; i < ask.length; i += 500) {
@@ -201,13 +203,15 @@
   function doneFiles() { try { return new Set(JSON.parse(localStorage.getItem(UP_DONE_KEY) || "[]")); } catch (e) { return new Set(); } }
   function rememberDone(k) { try { const s = doneFiles(); s.add(k); localStorage.setItem(UP_DONE_KEY, JSON.stringify([...s].slice(-5000))); } catch (e) { /* ignore */ } }
 
-  async function pickFiles(list) {
+  // fromCamera: a promise of the current location. The photo joins the list, so several can be taken one after another.
+  async function pickFiles(list, fromCamera) {
     if (up.busy) return;
     $("#upPickMsg").classList.remove("up-done");
     if (!info && !(await loadInfo())) return;
     const files = [...list];
     const jpgs = files.filter((f) => /\.jpe?g$/i.test(f.name) || f.type === "image/jpeg");
-    up.skipped = files.filter((f) => !jpgs.includes(f) && !/^\./.test(f.name) && !/^(thumbs\.db|desktop\.ini)$/i.test(f.name));
+    const skipped = files.filter((f) => !jpgs.includes(f) && !/^\./.test(f.name) && !/^(thumbs\.db|desktop\.ini)$/i.test(f.name));
+    if (!fromCamera) up.skipped = skipped;
     if (!jpgs.length) { $("#upPickMsg").textContent = files.length ? "No JPG photos were found in what you chose." : ""; return; }
     $("#upPickMsg").textContent = `Reading ${jpgs.length} photos…`;
     const layers = await loadBoundaries();
@@ -219,30 +223,146 @@
       try { ex = await readExif(f); } catch (e) { /* unreadable → treat as no EXIF */ }
       let hash = "";
       try { hash = await photoHash(f); } catch (e) { /* the service still checks the photo it receives */ }
-      const d = exifDate(ex.when, f.name);
+      // a photo just taken: the phone's clock when the camera wrote no date (its file name is not a date)
+      const d = fromCamera ? exifDate(ex.when, "") || exifDate(nowStamp(), "") : exifDate(ex.when, f.name);
       const lat = ex.lat, lon = ex.lon;
       const row = {
         file: f, name: f.webkitRelativePath || f.name, time: d ? d.time : "", key: fileKey(f), hash,
-        v: { date: fmtDate(d), lat: isFinite(lat) ? lat.toFixed(5) : "", lon: isFinite(lon) ? lon.toFixed(5) : "", tiger: "", evid: "CT_image", time: d ? d.time.slice(0, 5) : "", location: "", remarks: "" },
+        v: { date: fmtDate(d), lat: isFinite(lat) ? lat.toFixed(5) : "", lon: isFinite(lon) ? lon.toFixed(5) : "", tiger: "", evid: fromCamera ? "" : "CT_image", time: d ? d.time.slice(0, 5) : "", location: "", remarks: "" },
         sel: true, saved: "", err: "",
       };
       Object.assign(row.v, lookupPlace(layers, lat, lon));
-      if (d && !exifDate(ex.when, "")) row.nameDate = row.v.date; // WhatsApp copies lose the date the photo was taken
+      if (fromCamera && !row.v.lat) row.locating = true;
+      if (d && !fromCamera && !exifDate(ex.when, "")) row.nameDate = row.v.date; // WhatsApp copies lose the date the photo was taken
       if (already.has(row.key)) row.note = "Already uploaded from this computer";
       if (row.note || !rowReady(row).ok) row.sel = false;
       rows.push(row);
       if (i % 20 === 19) $("#upPickMsg").textContent = `Reading photos… ${i + 1} of ${jpgs.length}`;
     }
-    await markRepeats(rows);
+    await markRepeats(rows, fromCamera ? up.rows : []);
     rows.forEach((r) => { r.want = !r.note; r.sel = false; }); // ticked once the photo check has passed it
+    const added = rows.slice();
+    if (fromCamera) rows.unshift(...up.rows);
     rows.sort((a, b) => sortVal(a) - sortVal(b) || natural(a.name, b.name));
     up.rows = rows;
-    $("#upPickMsg").textContent = `${rows.length} photos read.`;
+    $("#upPickMsg").textContent = fromCamera ? `Photo added. ${rows.length} in the list. You can take another one.` : `${rows.length} photos read.`;
     $("#upStep2").hidden = false; $("#upStep3").hidden = false; askCancel(false);
     $("#upMsg").textContent = ""; $("#upMsg").className = "small"; document.querySelector(".up-bar").hidden = true;
     renderUpload();
     checkPhotos(rows);
     makeThumbs(rows);
+    if (fromCamera) placeHere(added, fromCamera);
+  }
+
+  // ---------- current location (phone GPS) ----------
+  const nowStamp = () => { const t = new Date(); return `${t.getFullYear()}:${pad2(t.getMonth() + 1)}:${pad2(t.getDate())} ${pad2(t.getHours())}:${pad2(t.getMinutes())}:${pad2(t.getSeconds())}`; };
+  // The best position within 20 seconds, sooner when it is good: 20 m at once, 60 m after 8 seconds. Only a fresh one: the phone may first
+  // give the place where it was some minutes ago.
+  function findHere() {
+    return new Promise((ok, no) => {
+      if (!navigator.geolocation) { no(new Error("This device cannot give its location.")); return; }
+      let best = null, watch = null, over = false;
+      const end = (err) => {
+        if (over) return;
+        over = true; clearTimeout(timer);
+        if (watch !== null) navigator.geolocation.clearWatch(watch);
+        if (best && best.acc > 500) no(new Error(`Only a rough location was found (within about ${(best.acc / 1000).toFixed(1)} km), so it was not used. Use a phone with GPS on, or type it.`));
+        else if (best) ok(best); else no(err);
+      };
+      const timer = setTimeout(() => end(new Error("Your location was not found. Go under open sky and try again, or type it.")), 20000);
+      setTimeout(() => { if (best && best.acc <= 60) end(); }, 8000);
+      const started = Date.now();
+      watch = navigator.geolocation.watchPosition((p) => {
+        if (p.timestamp < started - 15000) return;
+        const c = { lat: p.coords.latitude, lon: p.coords.longitude, acc: p.coords.accuracy };
+        if (!best || c.acc < best.acc) best = c;
+        if (best.acc <= 20) end();
+      }, (e) => {
+        if (e.code === 1) end(new Error("Location is not allowed. Allow Location for this page or app in the phone settings, then try again."));
+        else if (e.code === 2 && window.ATRApp) end(new Error(e.message || "Turn on Location (GPS) in the phone settings, then try again."));
+      }, { enableHighAccuracy: true, maximumAge: 0, timeout: 20000 });
+      if (over) navigator.geolocation.clearWatch(watch);
+    });
+  }
+  const within = (h) => `within about ${Math.max(1, Math.round(h.acc))} m`;
+  function hereMsg(t, bad) { const m = $("#upHereMsg"); m.textContent = t; m.className = "small " + (bad ? "err" : "ok"); }
+  // Gives rows with no location this one. Returns how many.
+  async function setPlace(rows, lat, lon) {
+    const layers = await loadBoundaries();
+    let n = 0;
+    rows.forEach((r) => {
+      if (r.saved || (r.v.lat && r.v.lon)) return;
+      r.v.lat = lat.toFixed(5); r.v.lon = lon.toFixed(5); Object.assign(r.v, lookupPlace(layers, lat, lon));
+      r.locating = false;
+      if (rowReady(r).ok && !r.note) r.sel = true;
+      n++;
+    });
+    return n;
+  }
+  async function placeHere(rows, here) {
+    const need = rows.filter((r) => r.locating);
+    if (!need.length) return;
+    hereMsg("📍 Finding your current location…");
+    try {
+      const h = await here;
+      if (!validLL(h.lat, h.lon)) throw new Error("Your location looks wrong. Please type it.");
+      if (await setPlace(need, h.lat, h.lon)) hereMsg(`📍 Your current location was used, ${within(h)}.`);
+    } catch (e) { hereMsg(e.message, true); }
+    need.forEach((r) => { r.locating = false; });
+    if (up.rows.length) renderUpload();
+  }
+  async function useHere() {
+    const b = $("#upHereBtn"); b.disabled = true;
+    hereMsg("📍 Finding your current location…");
+    try {
+      const h = await findHere();
+      $("#upLat").value = h.lat.toFixed(5); $("#upLon").value = h.lon.toFixed(5);
+      if (!validLL(h.lat, h.lon)) throw new Error("Your location looks wrong. Please type it.");
+      const n = await setPlace(up.rows, h.lat, h.lon);
+      renderUpload();
+      hereMsg(`📍 Found, ${within(h)}. ` + (n ? `Used for ${n} photo${n === 1 ? "" : "s"} with no GPS.` : "Every photo already has a location, so none was changed."));
+    } catch (e) { hereMsg(e.message, true); } finally { b.disabled = false; }
+  }
+
+  // ---------- who uploads (optional) ----------
+  // In the app: the name and designation registered there. On a computer, which several people may use, the name is
+  // chosen from the Employee Database and the designation follows it.
+  const POST_NAMES = { FDO: "Forest Divisional Officer", FRO: "Forest Range Officer", DyRO: "Deputy Range Officer", FSO: "Forest Section Officer", FBO: "Forest Beat Officer" }; // as in atr-dbms/index.html
+  let staff = null; // "name, designation, place" in small letters → {name, post}; null = no list (in the app, or it could not be read)
+  function registered() {
+    const read = (f) => { try { return JSON.parse(f() || "null") || {}; } catch (e) { return {}; } };
+    const app = window.ATRApp ? read(() => window.ATRApp.fireStatus()) : {};
+    if (!app.name) return null;
+    const m = read(() => localStorage.getItem("atrMe")); // kept by the dashboard, as in the Employee Database
+    return m.name && m.id === "app|" + app.name ? m : { name: app.name, post: POST_NAMES[app.post] || app.post || "" };
+  }
+  async function loadStaff() {
+    try {
+      const cfg = await (await fetch("https://atrdbms.github.io/atr-dbms/app-config.json")).json();
+      const out = await (await fetch(cfg.employeeApiUrl + "?action=getDirectory")).json();
+      const list = out.data.employees.filter((e) => e.name).map((e) => ({ name: e.name, post: POST_NAMES[e.desig] || e.desig || "", place: e.place || "" }));
+      if (!list.length) return;
+      const text = (e) => [e.name, e.post, e.place].filter(Boolean).join(", ");
+      staff = new Map(list.map((e) => [text(e).toLowerCase(), e]));
+      $("#upStaff").innerHTML = list.sort((a, b) => natural(a.name, b.name)).map((e) => `<option value="${esc(text(e))}"></option>`).join("");
+      $("#upWhoPost").readOnly = true;
+      whoChanged();
+    } catch (e) { /* no list: the name and designation can be typed */ }
+  }
+  // The officer typed or chosen: {name, post}, empty when left blank, or null when not in the Employee Database.
+  function whoUploads() {
+    const name = $("#upWhoName").value.trim(), post = $("#upWhoPost").value.trim();
+    if (!staff || !name) return { name, post: name ? post : "" };
+    const same = [...staff.values()].filter((e) => e.name.toLowerCase() === name.toLowerCase());
+    return staff.get(name.toLowerCase()) || same.find((e) => e.post === post) || (same.length === 1 ? same[0] : null);
+  }
+  function whoChanged() {
+    if (!staff) return;
+    const typed = $("#upWhoName").value.trim(), hit = staff.get(typed.toLowerCase());
+    const w = hit || whoUploads();
+    if (w) $("#upWhoName").value = w.name;
+    $("#upWhoPost").value = w ? w.post : "";
+    $("#upWhoMsg").textContent = w ? "" : "Choose the name from the list. It comes from the Employee Database.";
   }
 
   // ---------- is it a tiger, and is it clear? (tiger-check/tiger-check.js, runs on this device) ----------
@@ -298,6 +418,7 @@
     if (refused(r)) return { ok: false, why: refused(r) };
     const d = parseDate(r.v.date), lat = parseFloat(r.v.lat), lon = parseFloat(r.v.lon);
     if (!d) return { ok: false, why: "No date – type it (dd/mm/yyyy)" };
+    if (r.locating && !r.v.lat && !r.v.lon) return { ok: false, wait: true, why: "Finding your location…" };
     if (!r.v.lat && !r.v.lon) return { ok: false, why: "No GPS – type Latitude/Longitude" };
     if (!validLL(lat, lon)) return { ok: false, why: "Latitude/Longitude look wrong" };
     if (!r.check) return { ok: false, wait: true, why: "Checking the photo…" };
@@ -355,7 +476,7 @@
   async function makeThumbs(rows) {
     for (const r of [...rows]) {
       if (up.rows !== rows) return; // cancelled, or a new folder was chosen
-      if (!rows.includes(r)) continue; // removed from the list
+      if (r.thumb || !rows.includes(r)) continue; // made before, or removed from the list
       try { r.thumb = await resizeToDataUrl(r.file, 160); } catch (e) { continue; }
       if (up.rows !== rows) return;
       const i = rows.indexOf(r);
@@ -377,6 +498,7 @@
     up.rows = []; up.skipped = [];
     $("#upTable").innerHTML = ""; $("#upSkipped").innerHTML = ""; $("#upCheck").innerHTML = "";
     ["#upLat", "#upLon", "#upAllEvid", "#upAllTiger", "#upAllLoc", "#upAllRem"].forEach((s) => { $(s).value = ""; });
+    hereMsg("");
     $("#upStep2").hidden = true; $("#upStep3").hidden = true;
     $("#upPickMsg").textContent = msg; $("#upPickMsg").classList.toggle("up-done", !!good);
     window.scrollTo({ top: 0 });
@@ -396,6 +518,7 @@
     const wasReady = rowReady(r).ok;
     r.v[k] = e.target.value.trim(); r.err = "";
     if (k === "date") { const d = parseDate(r.v.date); if (d) r.v.date = fmtDate(d); }
+    if (k === "time") { const m = r.v.time.match(/^([01]?\d|2[0-3])[:.]([0-5]\d)/); r.v.time = r.time = m ? `${pad2(m[1])}:${m[2]}` : ""; }
     if (k === "lat" || k === "lon") Object.assign(r.v, lookupPlace(await loadBoundaries(), parseFloat(r.v.lat), parseFloat(r.v.lon)));
     if (!wasReady && rowReady(r).ok && !r.note) r.sel = true;
     const at = up.rows.indexOf(r); if (at < 0) return; // removed meanwhile
@@ -404,13 +527,7 @@
   async function useGpsForMissing() {
     const lat = parseCoord($("#upLat").value), lon = parseCoord($("#upLon").value);
     if (!validLL(lat, lon)) { alertUp("Type a Latitude (about 16.x) and Longitude (about 78.x or 79.x) first.", true); return; }
-    const layers = await loadBoundaries();
-    let n = 0;
-    up.rows.forEach((r) => {
-      if (r.saved || (r.v.lat && r.v.lon)) return;
-      r.v.lat = lat.toFixed(5); r.v.lon = lon.toFixed(5); Object.assign(r.v, lookupPlace(layers, lat, lon));
-      if (rowReady(r).ok && !r.note) r.sel = true; n++;
-    });
+    const n = await setPlace(up.rows, lat, lon);
     renderUpload();
     alertUp(n ? `Location set for ${n} photo${n === 1 ? "" : "s"} with no GPS.` : "Every photo already has a location.", false);
   }
@@ -427,6 +544,8 @@
     if (up.busy) return;
     // oldest first, so the new Sl_No numbers follow the photo dates
     const todo = up.rows.map((r, i) => [r, i]).filter(([r]) => r.sel && !r.saved && rowReady(r).ok).sort((a, b) => sortVal(a[0]) - sortVal(b[0]));
+    const who = whoUploads();
+    if (!who) { alertUp("Uploaded by: choose the officer's name from the list, or leave it empty.", true); return; }
     if (!todo.length) return;
     const C = uploadColumns();
     const identify = $("#upIdentify").checked;
@@ -441,7 +560,7 @@
       alertUp(`Saving photo ${n + 1} of ${todo.length}… (${r.file.name})`, false);
       const d = parseDate(r.v.date);
       const v = { ...r.v, date: fmtDate(d), monthCode: String(d.m), month: MONTHS[d.m - 1], year: String(d.y),
-        lat: parseFloat(r.v.lat).toFixed(5), lon: parseFloat(r.v.lon).toFixed(5) };
+        lat: parseFloat(r.v.lat).toFixed(5), lon: parseFloat(r.v.lon).toFixed(5), uploader: who.name, post: who.post };
       const values = {};
       Object.entries(C).forEach(([k, h]) => { if (h && v[k] != null) values[h] = String(v[k]); });
       try {
@@ -522,6 +641,19 @@
 
   function wireUpload() {
     ["#upFolder", "#upFiles"].forEach((s) => $(s).addEventListener("change", (e) => { pickFiles(e.target.files); e.target.value = ""; }));
+    // the location is looked for while the camera is open, so it is ready with the photo
+    let here = null;
+    const look = () => { here = findHere(); here.catch(() => {}); };
+    $("#upCamera").addEventListener("click", look);
+    $("#upCamera").addEventListener("change", (e) => {
+      const files = [...e.target.files]; e.target.value = "";
+      if (!files.length) return;
+      const first = here || findHere(); here = null;
+      const place = first.catch(() => findHere()); // the phone may stop the GPS while the camera is open: one more try
+      place.catch(() => {}); // told in placeHere
+      pickFiles(files, place);
+    });
+    $("#upHereBtn").addEventListener("click", useHere);
     $("#upTable").addEventListener("change", onUploadEdit);
     $("#upTable").addEventListener("click", (e) => {
       if (e.target.id === "upAll") { const on = e.target.checked; up.rows.forEach((r) => { if (!r.saved && rowReady(r).ok) r.sel = on; }); renderUpload(); $("#upAll").checked = on; return; }
@@ -554,6 +686,10 @@
       $("#upFolder").closest("label").hidden = true;
       const l = $("#upFiles").closest("label"); l.firstChild.textContent = "🖼 Choose photos"; l.classList.add("primary");
     }
+    const who = registered();
+    if (who) { $("#upWhoName").value = who.name; $("#upWhoPost").value = who.post || ""; } else loadStaff();
+    $("#upWhoName").addEventListener("change", whoChanged);
+    $("#upWhoName").addEventListener("input", () => { if (staff && staff.has($("#upWhoName").value.trim().toLowerCase())) whoChanged(); });
     wireUpload(); wireDrop();
     try { localStorage.removeItem("atr_upload_session"); } catch (e) { /* sign-in of an earlier version */ }
     loadInfo();

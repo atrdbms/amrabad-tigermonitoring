@@ -401,6 +401,12 @@ body.role-view .edit-only { display: none !important; }
 .up-body { padding: 12px 14px; }
 .toolbar.wrap { flex-wrap: wrap; }
 .up-pick { cursor: pointer; }
+.up-cam { display: none; }
+@media (any-pointer: coarse) { label.up-cam { display: inline-flex; } span.up-cam { display: inline; } } /* phones and tablets: a computer has no camera to take the photo with */
+.up-who { margin: 0 0 10px; font-size: 13px; }
+.up-who .toolbar { margin-top: 6px; }
+.up-who input { flex: 1 1 200px; max-width: 320px; padding: 8px 10px; border: 1px solid #c8d1c2; border-radius: 6px; font: inherit; }
+#upHereMsg.ok { color: var(--g600); } #upHereMsg.err { color: var(--warn); }
 .up-drop { margin: 10px 0; padding: 22px 14px; border: 2px dashed #b9c7b2; border-radius: 10px; background: #fbfcfa; color: var(--muted); font-size: 14px; text-align: center; }
 .up-over .up-drop { border-color: var(--g600); background: #e8f5e3; color: var(--g600); font-weight: 700; }
 @media (hover: none) and (pointer: coarse) { .up-drop { display: none; } } /* nothing to drag on a phone */
