@@ -354,6 +354,19 @@ table.daily td.im.no { background: #c8102e !important; }
 .pop-act { display: flex; gap: 6px; margin: 2px 0 8px; }
 .ed-btn { border: 1px solid #c8d1c2; background: #fff; border-radius: 5px; cursor: pointer; padding: 2px 7px; }
 .ed-btn:hover { background: var(--or); color: #fff; }
+.ed-cell { white-space: nowrap; }
+.ed-cell .ed-btn { font: 600 12px inherit; font-family: inherit; padding: 3px 8px; }
+.ed-btn.del, .btn.del { color: #b3261e; margin-left: 5px; }
+.ed-btn.del:hover, .btn.del:hover, .btn.danger { background: #b3261e; border-color: #b3261e; color: #fff; }
+.btn.danger:hover { background: #8c1d18; }
+.btn.danger:disabled { opacity: .45; cursor: not-allowed; }
+#dmInfo { max-height: 52vh; overflow: auto; border: 1px solid var(--line); border-radius: 8px; }
+.dm-ph { display: flex; gap: 6px; padding: 8px; }
+.dm-t { width: 100%; border-collapse: collapse; font-size: 13px; }
+.dm-t th { text-align: left; color: var(--muted); font-weight: 600; width: 38%; }
+.dm-t th, .dm-t td { padding: 4px 10px; border-bottom: 1px solid var(--line); }
+.dm-in { width: 100%; padding: 9px 10px; border: 1px solid #c8d1c2; border-radius: 6px; font: inherit; font-size: 16px; }
+.dm-foot { display: flex; justify-content: space-between; gap: 8px; margin-top: 12px; }
 .toast { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); background: var(--g800); color: #fff; padding: 10px 18px; border-radius: 8px; box-shadow: 0 6px 20px #0005; z-index: 4000; font-weight: 600; }
 @media (max-width: 800px) { .em-grid { grid-template-columns: repeat(2, 1fr); } .em-photo { grid-template-columns: 1fr; } }
 
@@ -377,7 +390,7 @@ body.locked .login-screen { display: flex; position: fixed; inset: 0; z-index: 5
 .login-t-small { font-size: 12px; font-weight: 700; color: var(--or-d); text-transform: uppercase; letter-spacing: .8px; }
 .login-box .btn { justify-content: center; padding: 10px; }
 #loginMsg.err { color: var(--warn); font-weight: 600; }
-body.role-view [data-edit], body.role-view #addRecBtn { display: none !important; }
+body.role-view [data-edit], body.role-view [data-del], body.role-view #addRecBtn { display: none !important; }
 
 /* ---------- map panels: compact on phones ---------- */
 .m-only { display: none; }

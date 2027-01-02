@@ -5,12 +5,13 @@
  * asks the ATR-DBMS login service (LOGIN_API) who that is. The Google Sheet itself stays private (it must NOT be
  * "Published to the web").
  *
- *   Every registered employee and office login can view. The Admin of ATR-DBMS can also edit.
- *   Others who may edit, and people who must be kept out, are rows in the tab "Users" of the same spreadsheet:
- *     Username              | Role | Active
- *     somebody@gmail.com    | edit | Yes     (the Gmail registered in ATR-DBMS)
- *     somebody2@gmail.com   | view | No      (cannot open Tiger Monitoring)
- *   A change there works at once. Old rows without a Gmail, and the Password column, are not used any more.
+ *   Every registered employee and office login can view. ONLY the Admin of ATR-DBMS can add, edit and delete records.
+ *   People who must be kept out are rows in the tab "Users" of the same spreadsheet:
+ *     Username              | Active
+ *     somebody@gmail.com    | No      (the Gmail registered in ATR-DBMS; cannot open Tiger Monitoring)
+ *   A change there works at once. Old rows without a Gmail, and the Password column, are not used any more,
+ *   and the Role column neither.
+ *   A deleted record is moved to the tab "Deleted_Records" with the date and the name of who deleted it.
  *   The "Tiger photo upload" page needs no account: it can only add photos and never receives any tiger record.
  *   Set Active to "No" (or delete the row) to remove someone's access immediately.
  *
@@ -35,7 +36,8 @@
 const SPREADSHEET_ID = '1zp2XweoeTHOcu0cUMAeN7ATfSpjXEQizUDLulQOtdIA'; // Tiger monitoring database
 const SHEET_NAME = 'Sheet1';                     // tab that holds the records
 const PROFILES_SHEET = 'Tiger_Profiles';         // optional tab: Tiger_ID | Profile_Photo_URL | Name | Remarks
-const USERS_SHEET = 'Users';                     // who may edit, who is kept out (see above)
+const USERS_SHEET = 'Users';                     // who is kept out (see above)
+const DELETED_SHEET = 'Deleted_Records';         // records deleted on the website are moved here
 // ATR-DBMS login service: "loginApiUrl" in atr-dbms/app-config.json. Change both together.
 const LOGIN_API = 'https://script.google.com/macros/s/AKfycbwvmGPHFnjDk7HLuOZHKKPa44dZyuRMwQZSj-3gWrCF70ySaoGEfAQZNsj9m9OTT0p-Mw/exec';
 const KEY_COLUMN = 'Sl_No';                      // unique number of each record
@@ -78,8 +80,12 @@ function doPost(e) {
     if (req.action === 'data') return json_(readData_(user));
     if (req.action === 'idStatus') return json_(idStatus_());
     if (req.action === 'add' || req.action === 'update') {
-      if (user.role !== 'edit') return json_({ ok: false, error: 'Your account can view only, not edit.' });
+      if (!user.admin) return json_({ ok: false, error: 'Only the Admin can add or edit records.' });
       return json_(writeRecord_(req, user));
+    }
+    if (req.action === 'delete') {
+      if (!user.admin) return json_({ ok: false, error: 'Only the Admin can delete records.' });
+      return json_(deleteRecord_(req, user));
     }
     return json_({ ok: false, error: 'Unknown action.' });
   } catch (err) {
@@ -102,18 +108,17 @@ function staff_(req) {
   return { ok: true, token: makeToken_(user, exp), user: user.username, role: user.role, exp: exp };
 }
 
-/** Adds the role from the Users tab; null when Active is "No" there. Read every time, so a change works at once. */
+/** Role: 'edit' for the Admin only, all others 'view'; null when Active is "No" there. Read every time, so a change works at once. */
 function person_(p) {
-  const out = { email: p.email, username: p.name, admin: p.admin, role: p.admin ? 'edit' : 'view' };
+  const out = { email: p.email, username: p.name, admin: p.admin === true, role: p.admin === true ? 'edit' : 'view' };
   const sh = SpreadsheetApp.openById(SPREADSHEET_ID).getSheetByName(USERS_SHEET);
   if (!sh) return out;
   const v = sh.getDataRange().getDisplayValues();
   const H = v[0].map(function (h) { return String(h).trim().toLowerCase(); });
-  const u = H.indexOf('username'), r = H.indexOf('role'), a = H.indexOf('active');
+  const u = H.indexOf('username'), a = H.indexOf('active');
   for (let i = 1; u >= 0 && i < v.length; i++) {
     if (String(v[i][u]).trim().toLowerCase() !== p.email) continue;
     if (a >= 0 && /^(no|n|false|0|inactive|disabled)$/i.test(String(v[i][a]).trim())) return null;
-    if (r >= 0 && /edit|admin/i.test(v[i][r])) out.role = 'edit';
   }
   return out;
 }
@@ -373,7 +378,8 @@ function writeRecord_(req, user) {
     let rowNum, key, queued = null;
 
     if (req.action === 'add') {
-      const max = keys.reduce(function (m, k) { return Math.max(m, Number(k) || 0); }, 0);
+      // numbers of deleted records are never given again: ID_Queue and Photo_Index still hold them
+      const max = keys.concat(deletedKeys_()).reduce(function (m, k) { return Math.max(m, Number(k) || 0); }, 0);
       key = String(max + 1);
       values[KEY_COLUMN] = key;
       rowNum = lastRow + 1;
@@ -420,6 +426,75 @@ function writeRecord_(req, user) {
     return { ok: true, key: key, row: rowNum, values: values, queued: queued };
   } finally {
     lock.releaseLock();
+  }
+}
+
+/**
+ * Moves one record to the tab Deleted_Records. Its photo stays in Drive. req.check holds what the page shows
+ * (column name -> text): if the sheet says something else, nothing is deleted.
+ */
+function deleteRecord_(req, user) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    const sh = SpreadsheetApp.openById(SPREADSHEET_ID).getSheetByName(SHEET_NAME);
+    if (!sh) return { ok: false, error: 'Sheet "' + SHEET_NAME + '" not found.' };
+    const headers = sheetHeaders_(sh), keyIdx = headers.indexOf(KEY_COLUMN), key = String(req.key || '').trim();
+    if (keyIdx < 0) return { ok: false, error: 'Column "' + KEY_COLUMN + '" not found.' };
+    if (!key) return { ok: false, error: 'This record has no ' + KEY_COLUMN + '. Delete it in the Google Sheet.' };
+    const keys = sh.getLastRow() > 1 ? sh.getRange(2, keyIdx + 1, sh.getLastRow() - 1, 1).getDisplayValues() : [];
+    const rows = [];
+    keys.forEach(function (k, i) { if (String(k[0]).trim() === key) rows.push(i + 2); });
+    if (!rows.length) return { ok: false, error: 'Record ' + key + ' not found in the sheet. Press Sync.' };
+    if (rows.length > 1) return { ok: false, error: KEY_COLUMN + ' ' + key + ' is in the sheet ' + rows.length + ' times. Correct it in the Google Sheet first.' };
+    const range = sh.getRange(rows[0], 1, 1, headers.length), shown = range.getDisplayValues()[0], check = req.check || {};
+    const differs = !Object.keys(check).length || Object.keys(check).some(function (h) {
+      const c = headers.indexOf(h);
+      return c < 0 || String(shown[c]).trim() !== String(check[h]).trim();
+    });
+    if (differs) return { ok: false, error: 'This record was changed in the sheet. Press Sync and check it again.' };
+
+    const bin = deletedSheet_(true);
+    const have = sheetHeaders_(bin);
+    headers.forEach(function (h) { if (h && have.indexOf(h) < 0) { addColumn_(bin, h); have.push(h); } });
+    const values = range.getValues()[0];
+    const row = have.map(function (h) {
+      return h === 'Deleted_At' ? new Date() : h === 'Deleted_By' ? user.username : headers.indexOf(h) >= 0 ? values[headers.indexOf(h)] : '';
+    });
+    bin.getRange(bin.getLastRow() + 1, 1, 1, row.length).setValues([row]);
+    SpreadsheetApp.flush();                        // the copy is safe before the row goes
+    sh.deleteRow(rows[0]);
+    stopIdentification_(key);
+    console.log(user.username + ' deleted record ' + key);
+    return { ok: true, key: key };
+  } finally {
+    lock.releaseLock();
+  }
+}
+function deletedSheet_(create) {
+  const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
+  let sh = ss.getSheetByName(DELETED_SHEET);
+  if (!sh && create) {
+    sh = ss.insertSheet(DELETED_SHEET, ss.getSheets().length); // last, so the tab that opens first stays the same
+    sh.getRange(1, 1, 1, 2).setValues([['Deleted_At', 'Deleted_By']]).setFontWeight('bold');
+    sh.setFrozenRows(1);
+  }
+  return sh;
+}
+function deletedKeys_() {
+  const sh = deletedSheet_(false);
+  if (!sh || sh.getLastRow() < 2) return [];
+  const k = sheetHeaders_(sh).indexOf(KEY_COLUMN);
+  return k < 0 ? [] : sh.getRange(2, k + 1, sh.getLastRow() - 1, 1).getDisplayValues().map(function (r) { return r[0]; });
+}
+/** A photo of a deleted record that still waits is not sent to the Tiger Stripes ID server any more. */
+function stopIdentification_(key) {
+  const sh = idSheet_(false);
+  if (!sh || sh.getLastRow() < 2) return;
+  const t = idRows_(sh);
+  for (let i = 1; i < t.v.length; i++) {
+    if (String(t.v[i][t.c.Sl_No]).trim() !== key || String(t.v[i][t.c.Status]).trim() !== 'Waiting to send') continue;
+    sh.getRange(i + 1, t.c.Status + 1).setValue('Record deleted');
   }
 }
 
