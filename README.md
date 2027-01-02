@@ -19,7 +19,7 @@ rows in the sheet show up automatically. Without signing in, no data is sent to 
 - **Tiger Profiles** – one card per tiger: latest photo, records, first/last seen, ranges, beats.
 - **Reports** – printable report on letterhead with both logos and signature lines.
 - **Records** – the full sheet as a sortable table.
-- **ID Results** – results of the tiger identification link (edit accounts only).
+- **ID Results** – results of the tiger identification link (Admin only).
 - **Tiger photo upload** (`upload/`) – a separate page with its own icon on the ATR-DBMS main window: add camera trap photos without opening the database.
 
 ## Features
@@ -105,19 +105,18 @@ Tiger Monitoring has **no password of its own**. It opens after the ATR-DBMS log
 asks the ATR-DBMS login service who the person is before it sends anything, so the data cannot be opened by someone
 who only has the website link. The Google Sheet is **not** published to the web.
 
-- Everyone registered can **view**. The ATR-DBMS **Admin** can also **edit**.
+- Everyone registered can **view**. Only the ATR-DBMS **Admin** can add, **edit** and **delete** records.
 - Refused: a name that the office stopped ("No access" tab of the Login Log), and a person who added their own
   details at login, until the office has checked and saved that record in the Employee Database.
 - Each officer sees only their own area on the page (ATR-DBMS rule).
 - Tiger Monitoring needs internet: records are not kept on the phone for offline use.
 
-**Who else may edit, and who is kept out**, are rows in the tab **Users** of the Google Sheet. Username is the Gmail
-registered in ATR-DBMS; a change works at once:
+**Who is kept out** are rows in the tab **Users** of the Google Sheet. Username is the Gmail registered in ATR-DBMS; a
+change works at once. The Role column is not used any more.
 
-| Username | Role | Active |
-|---|---|---|
-| biologist@gmail.com | edit | Yes |
-| somebody@gmail.com | view | No |
+| Username | Active |
+|---|---|
+| somebody@gmail.com | No |
 
 Old rows with a username and password are not used any more and can be deleted, with the Password column.
 
@@ -134,11 +133,15 @@ in the `kml` folder. Photos uploaded through the site are shared as "anyone with
 are only visible after sign-in.
 
 ## Editing records & adding photos
-Staff with the *edit* role can edit any record, add a new record, or upload a photo straight from the website
-(✏ button in the Records table, **✏ Edit details / 📷 Add photo** in a map popup, **➕ Add new record**
+Only the ATR-DBMS Admin can edit any record, add a new record, or upload a photo to a record
+(**✏ Edit** button in the Records table, **✏ Edit details / 📷 Add photo** in a map popup, **➕ Add new record**
 on the Records page). Changes are written into the Google Sheet and photos are saved in the Drive
 folder *Tiger monitoring database_Images*, with the link written into `photo_URL`.
-People who may only view do not see the edit buttons, and the service refuses their edits.
+Everyone else does not see these buttons, and the service refuses their edits.
+
+**Delete** (Admin only): **🗑 Delete** in the Records table or a map popup shows the record, then asks to type its Sl_No.
+The service moves the row to the tab **Deleted_Records** with the date and who deleted it; the photo stays in Drive. To
+bring a record back, copy its cells from that tab to a new row of the records tab. A deleted Sl_No is not given again.
 
 If you change `Code.gs` later: **Deploy → Manage deployments → ✏ → Version: New version → Deploy** (the URL stays the same).
 
@@ -187,7 +190,7 @@ of the Records table show who each record is waiting for.
 - **Photos sent for tiger identification** follow Tiger Stripes, including photos sent before this feature: its *Review* queue is
   *Pending with biologist*, its *2nd review* and *Disputes* are *Pending with admin*, and a final decision is *Reviewed*. Decide them
   in Tiger Stripes; here the status is read-only. Results arrive every few minutes; press **Sync** to see them.
-- **Other records**: an *edit* account presses ✏ and chooses the **Review status**.
+- **Other records**: the Admin presses ✏ Edit and chooses the **Review status**.
 - Photos uploaded directly in Tiger Stripes appear here only after they are identified, so they are not in the pending list.
 - Records with an empty `Review_Status` (everything from before this feature) are not under review.
 

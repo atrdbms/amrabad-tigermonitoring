@@ -9,7 +9,7 @@
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css">
 <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.Default.css">
-<link rel="stylesheet" href="style.css?v=20270102d">
+<link rel="stylesheet" href="style.css?v=20270102f">
 </head>
 <body class="locked">
 
@@ -258,6 +258,24 @@
   </div>
 </div>
 
+<div id="deleteModal" class="modal" hidden>
+  <div class="modal-box">
+    <div class="modal-h"><span id="dmTitle">Delete record</span><button class="lb-close dark" id="dmClose">×</button></div>
+    <div id="dmStep1">
+      <p class="small">Step 1 of 2: check that this is the record to delete.</p>
+      <div id="dmInfo"></div>
+      <div class="dm-foot"><button class="btn" id="dmCancel">Cancel</button><button class="btn danger" id="dmNext">Yes, delete this record</button></div>
+    </div>
+    <form id="dmStep2" autocomplete="off" hidden>
+      <p class="small">Step 2 of 2: to delete, type the record number <b id="dmNo"></b></p>
+      <input id="dmType" class="dm-in" inputmode="numeric" aria-label="Record number (Sl_No)">
+      <p class="muted small">The record is moved to the tab <b>Deleted_Records</b> of the sheet. The photo stays in Google Drive.</p>
+      <div id="dmMsg" class="small"></div>
+      <div class="dm-foot"><button type="button" class="btn" id="dmBack">Back</button><button class="btn danger" id="dmDelete">🗑 Delete</button></div>
+    </form>
+  </div>
+</div>
+
 <div id="toast" class="toast" hidden></div>
 
 <div id="lightbox" class="lightbox" hidden>
@@ -274,6 +292,6 @@
 <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
 <script src="config.js?v=20270102e"></script>
 <script src="shared.js?v=20270101"></script>
-<script src="app.js?v=20270102e"></script>
+<script src="app.js?v=20270102f"></script>
 </body>
 </html>

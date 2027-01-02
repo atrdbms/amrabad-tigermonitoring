@@ -520,7 +520,7 @@
       <div class="pop-h" style="--c:${colorFor(r.tigerId)}">${esc(r.tigerId || "Unknown tiger")}<small>${esc(r.dateText || period(r))}</small></div>
       <div class="coords">${r.lat.toFixed(5)}° N, ${r.lon.toFixed(5)}° E · <a target="_blank" rel="noopener" href="https://www.google.com/maps?q=${r.lat},${r.lon}&t=k">Google Maps ↗</a></div>
       ${photoBlock}
-      <div class="pop-act"><button class="btn sm" data-edit="${r.i}">✏ Edit details</button><button class="btn sm" data-edit="${r.i}" data-photo="1">📷 Add photo</button></div>
+      <div class="pop-act"><button class="btn sm" data-edit="${r.i}">✏ Edit details</button><button class="btn sm" data-edit="${r.i}" data-photo="1">📷 Add photo</button><button class="btn sm del" data-del="${r.i}">🗑 Delete</button></div>
       <table>${rows}</table></div>`;
   }
 
@@ -796,6 +796,53 @@
       $("#emPhPrev").innerHTML = `<img src="${emPhoto}" alt="New photo">`;
       $("#emFileInfo").textContent = `${f.name} – ready to upload (${Math.round((emPhoto.length * 0.75) / 1024)} KB).`;
     };
+  }
+
+  // ---------- delete a record (Admin only; the service checks it again) ----------
+  // Two steps: 1. the full record is shown, 2. its Sl_No is typed. The service moves it to the tab Deleted_Records.
+  let dmRec = null;
+  const dmKeyCol = () => state.headers.find((h) => /^sl_?no$/i.test(h)) || "Sl_No";
+  const dmKey = () => String(dmRec.raw[dmKeyCol()] ?? "").trim();
+  function openDelete(r) {
+    dmRec = r;
+    const key = dmKey();
+    $("#dmTitle").textContent = `Delete record #${key} – ${r.tigerId || "no Tiger ID"}`;
+    $("#dmInfo").innerHTML = `${r.photos.length ? `<div class="dm-ph">${r.photos.slice(0, 3).map((p) => imgTag(p, "rthumb")).join("")}</div>` : ""}<table class="dm-t">${
+      state.headers.filter((h) => h !== state.col.photo && String(r.raw[h] ?? "").trim()).map((h) => `<tr><th>${esc(h)}</th><td>${esc(r.raw[h])}</td></tr>`).join("")}</table>`;
+    $("#dmNo").textContent = key;
+    $("#dmType").value = ""; $("#dmDelete").disabled = true;
+    $("#dmStep1").hidden = false; $("#dmStep2").hidden = true;
+    $("#dmMsg").textContent = ""; $("#dmMsg").className = "small";
+    $("#deleteModal").hidden = false;
+  }
+  async function deleteRecord(ev) {
+    ev.preventDefault();
+    const r = dmRec, key = dmKey(), msg = $("#dmMsg");
+    if (!key || $("#dmType").value.trim() !== key) return;
+    const check = {};   // what this page shows; the service deletes only if the sheet says the same
+    ["date", "tigerId", "range", "beat", "lat", "lon"].forEach((k) => { const h = state.col[k]; if (h) check[h] = String(r.raw[h] ?? ""); });
+    $("#dmDelete").disabled = true; $("#dmClose").disabled = $("#dmBack").disabled = true;
+    msg.className = "small"; msg.textContent = "Deleting…";
+    try {
+      const out = await api("delete", { key, check });
+      if (!out.ok) throw new Error(out.error || "Delete failed");
+      ingest(state.headers, state.rawRows.filter((x) => x !== r.raw));
+      renderProfiles();
+      map.closePopup();
+      $("#deleteModal").hidden = true;
+      toast(`Record #${key} deleted.`);
+    } catch (err) {
+      msg.textContent = "Not deleted: " + err.message; msg.className = "small err";
+      $("#dmDelete").disabled = false;
+    } finally { $("#dmClose").disabled = $("#dmBack").disabled = false; }
+  }
+  function wireDelete() {
+    const close = () => ($("#deleteModal").hidden = true);
+    $("#dmClose").onclick = close; $("#dmCancel").onclick = close;
+    $("#dmNext").onclick = () => { $("#dmStep1").hidden = true; $("#dmStep2").hidden = false; $("#dmType").focus(); };
+    $("#dmBack").onclick = () => { $("#dmStep1").hidden = false; $("#dmStep2").hidden = true; };
+    $("#dmType").oninput = (e) => { $("#dmDelete").disabled = e.target.value.trim() !== dmKey(); };
+    $("#dmStep2").addEventListener("submit", deleteRecord);
   }
 
   // ---------- profiles ----------
@@ -1152,8 +1199,8 @@
     if (state.sortKey) list.sort((a, b) => state.sortDir * natural(a.raw[state.sortKey] ?? "", b.raw[state.sortKey] ?? ""));
     $("#recCount").textContent = `${list.length} of ${state.records.length} records · click a row to locate on map`;
     const photoCol = state.col.photo;
-    $("#recordsTable").innerHTML = `<table class="data"><thead><tr><th>Edit</th>${heads.map((h) => `<th data-h="${esc(h)}" class="sortable">${esc(h)}${state.sortKey === h ? (state.sortDir > 0 ? " ▲" : " ▼") : ""}</th>`).join("")}</tr></thead><tbody>
-      ${list.map((r) => `<tr data-i="${r.i}" class="go"><td><button class="ed-btn" data-edit="${r.i}" title="Edit / add photo">✏</button></td>${heads.map((h) => {
+    $("#recordsTable").innerHTML = `<table class="data"><thead><tr><th class="edit-only">Edit / Delete</th>${heads.map((h) => `<th data-h="${esc(h)}" class="sortable">${esc(h)}${state.sortKey === h ? (state.sortDir > 0 ? " ▲" : " ▼") : ""}</th>`).join("")}</tr></thead><tbody>
+      ${list.map((r) => `<tr data-i="${r.i}" class="go"><td class="edit-only ed-cell"><button class="ed-btn" data-edit="${r.i}" title="Edit / add photo">✏ Edit</button><button class="ed-btn del" data-del="${r.i}" title="Delete this record">🗑 Delete</button></td>${heads.map((h) => {
         if (h === photoCol && r.photos.length) return `<td>${r.photos.slice(0, 3).map((p) => imgTag(p, "rthumb")).join("")}</td>`;
         if (h === state.col.review) return `<td>${reviewBadge(r.review)}</td>`;
         return `<td>${esc(r.raw[h])}</td>`;
@@ -1236,7 +1283,7 @@
   document.addEventListener("DOMContentLoaded", () => {
     applyBranding();
     state.profileInfo = {};
-    wirePhotoModal(); wireBuilders(); wireEditor();
+    wirePhotoModal(); wireBuilders(); wireEditor(); wireDelete();
     $("#idRefresh").addEventListener("click", loadIdResults);
     $("#loginAgain").addEventListener("click", open);
     $("#loginVerify").addEventListener("click", verifyAgain);
@@ -1272,6 +1319,8 @@
       if (e.target.matches(".lightbox, .lb-close")) { $("#lightbox").hidden = true; return; }
       const ed = e.target.closest("[data-edit]");
       if (ed) { e.stopPropagation(); openEditor(state.records[+ed.dataset.edit], !!ed.dataset.photo); return; }
+      const dl = e.target.closest("[data-del]");
+      if (dl) { e.stopPropagation(); openDelete(state.records[+dl.dataset.del]); return; }
       const tr = e.target.closest("tr.go[data-i]");
       if (tr) { locate(state.records[+tr.dataset.i]); return; }
       const sp = e.target.closest("[data-setphoto]");
