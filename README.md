@@ -160,16 +160,22 @@ To remove a wrong photo, delete its row in the sheet and its file in the Drive f
 
 1. Press **Choose a folder** and pick the folder of tiger photos (JPG). Sub-folders are included.
    On a computer you can also drag photos or a folder and drop them on Step 1.
-2. The site reads the **date** and **GPS latitude/longitude** stored inside each photo, and finds
+   On a phone or tablet, **Take a photo** opens the camera. The photo joins the list, so several can be taken one after
+   another. If the camera saved no GPS in it, the phone's current location is used. Tiger_evid is left empty for it.
+2. The site reads the **date**, **time** and **GPS latitude/longitude** stored inside each photo, and finds
    **Division, Range, Section, Beat, Block and Compt_No** from the boundary maps in `kml/`
    (the Compartment map first, then Beat, Section and Range). Tiger_evid is filled as `CT_image`.
 3. Check the table. Any box can be changed. Photos with no GPS (many camera traps do not save it)
-   can be given the station's latitude/longitude with **Use for photos with no GPS**.
+   can be given the station's latitude/longitude with **Use for photos with no GPS**, or the place where you stand
+   with **Use my current location**.
    Type Tiger_ID, Location or Remarks per photo, or for all ticked photos with **Fill**.
    Photos that are missing a date or location, or that were already uploaded from the same device,
    are left unticked.
    **✕** takes one photo off the list; **Cancel** clears them all without saving (photos already saved stay saved).
-4. Press **Save**. Each photo goes to the Drive folder *Tiger monitoring database_Images* and gets a
+4. **Uploaded by** (optional): in the app the officer's name and designation fill in from the ATR-DBMS registration and can be
+   changed or cleared. In a browser the name is chosen from the Employee Database and the designation follows it. They are typed details, not a checked sign-in. Saved in the columns `Uploaded_By` and `Designation`, which
+   `apps-script/Code.gs` adds by itself; the boxes show only after that version is deployed.
+5. Press **Save**. Each photo goes to the Drive folder *Tiger monitoring database_Images* and gets a
    new row in the sheet. Sl_No continues after the last number, oldest photo first.
 
 

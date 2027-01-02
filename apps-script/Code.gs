@@ -51,6 +51,7 @@ const INDEX_COLS = ['File_ID', 'Sl_No', 'Original_Hash', 'Saved_Hash', 'Added_At
 const TIGER_ID_COLUMN = 'Tiger_ID';              // filled from a final identification if it is empty
 const REVIEW_COLUMN = 'Review_Status';           // review of uploaded photos; the column is added by itself if it is missing
 const TIME_COLUMN = 'Time';                      // time of the photo or sighting; added by itself if it is missing
+const UPLOADER_COLUMN = 'Uploaded_By', POST_COLUMN = 'Designation'; // officer who uploaded the photo (optional); added by themselves if missing
 const REVIEW_BIOLOGIST = 'Pending with biologist'; // every photo from the Tiger photo upload page starts here
 const REVIEW_ADMIN = 'Pending with admin';         // same words as reviewStates in config.js
 const REVIEW_DONE = 'Reviewed';
@@ -149,12 +150,7 @@ function readData_(user) {
   const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
   const sh = ss.getSheetByName(SHEET_NAME);
   if (!sh) return { ok: false, error: 'Sheet "' + SHEET_NAME + '" not found.' };
-  const have = sheetHeaders_(sh);
-  if (have.indexOf(REVIEW_COLUMN) < 0 || !colNames_(have).time) {
-    const lock = LockService.getScriptLock();
-    lock.waitLock(30000);
-    try { addMissingColumns_(sh); } finally { lock.releaseLock(); }
-  }
+  makeColumns_(sh);
   const out = { ok: true, user: user.username, role: user.role, rows: sh.getDataRange().getDisplayValues() };
   const ps = ss.getSheetByName(PROFILES_SHEET);
   if (ps) out.profiles = ps.getDataRange().getDisplayValues();
@@ -165,11 +161,22 @@ function readData_(user) {
 function sheetHeaders_(sh) {
   return sh.getRange(1, 1, 1, sh.getLastColumn()).getDisplayValues()[0].map(function (h) { return String(h).trim(); });
 }
-/** Adds the Review_Status and Time columns after the last one if they are not there yet. Call it with the script lock held. */
+/** Adds the Review_Status, Time, Uploaded_By and Designation columns after the last one if they are not there yet. Call it with the script lock held. */
 function addMissingColumns_(sh) {
   const have = sheetHeaders_(sh);
   if (have.indexOf(REVIEW_COLUMN) < 0) addColumn_(sh, REVIEW_COLUMN);
-  if (!colNames_(have).time) addColumn_(sh, TIME_COLUMN);
+  const C = colNames_(have);
+  if (!C.time) addColumn_(sh, TIME_COLUMN);
+  if (!C.uploader) addColumn_(sh, UPLOADER_COLUMN);
+  if (!C.post) addColumn_(sh, POST_COLUMN);
+}
+/** The same, but takes the lock itself and only when a column is missing. */
+function makeColumns_(sh) {
+  const have = sheetHeaders_(sh), C = colNames_(have);
+  if (have.indexOf(REVIEW_COLUMN) >= 0 && C.time && C.uploader && C.post) return;
+  const lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try { addMissingColumns_(sh); } finally { lock.releaseLock(); }
 }
 function addColumn_(sh, name) {
   const last = sh.getLastColumn();
@@ -199,11 +206,12 @@ function setReview_(slNo, want) {
 // ---------- "Tiger photo upload" page ----------
 // Open to anyone who has the page, so it only takes in photos: nothing from the sheet is ever sent back.
 const UPLOAD_FIELDS = ['date', 'monthCode', 'month', 'year', 'tiger', 'evid', 'division', 'range', 'section', 'beat', 'block',
-  'compt', 'location', 'lat', 'lon', 'remarks', 'time'];  // columns this page may fill (see COL_ALIASES)
+  'compt', 'location', 'lat', 'lon', 'remarks', 'time', 'uploader', 'post'];  // columns this page may fill (see COL_ALIASES)
 function uploadOnly_(req) {
   const sh = SpreadsheetApp.openById(SPREADSHEET_ID).getSheetByName(SHEET_NAME);
   if (!sh) return { ok: false, error: 'Sheet "' + SHEET_NAME + '" not found.' };
-  const headers = sh.getRange(1, 1, 1, sh.getLastColumn()).getDisplayValues()[0].map(function (h) { return String(h).trim(); });
+  makeColumns_(sh);
+  const headers = sheetHeaders_(sh);
   const C = colNames_(headers);
 
   if (req.action === 'photoInfo') return { ok: true, headers: headers.filter(String) };
@@ -529,7 +537,8 @@ const COL_ALIASES = {
   tiger: ['Tiger_ID', 'Tiger ID', 'TigerID'], evid: ['Tiger_evid', 'Tiger Evidence', 'Evidence'], division: ['Division'],
   range: ['Range', 'Range Name'], section: ['Section'], beat: ['Beat', 'Beat Name'], block: ['Block'],
   compt: ['Compt_No', 'Compt No', 'Compartment', 'Compt'], location: ['Location'], lat: ['Latitude', 'Lat'],
-  lon: ['Longitude', 'Long', 'Lon'], time: ['Time', 'Time of Capture', 'Capture Time'], remarks: ['Remarks', 'Remark']
+  lon: ['Longitude', 'Long', 'Lon'], time: ['Time', 'Time of Capture', 'Capture Time'], remarks: ['Remarks', 'Remark'],
+  uploader: [UPLOADER_COLUMN], post: [POST_COLUMN]
 };
 function colNames_(headers) {
   const norm = function (x) { return String(x).toLowerCase().replace(/[\s_.]/g, ''); };
