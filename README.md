@@ -155,6 +155,7 @@ Without internet, the ATR-DBMS app keeps the photos and sends them later.
 To remove a wrong photo, delete its row in the sheet and its file in the Drive folder.
 
 1. Press **Choose a folder** and pick the folder of tiger photos (JPG). Sub-folders are included.
+   On a computer you can also drag photos or a folder and drop them on Step 1.
 2. The site reads the **date** and **GPS latitude/longitude** stored inside each photo, and finds
    **Division, Range, Section, Beat, Block and Compt_No** from the boundary maps in `kml/`
    (the Compartment map first, then Beat, Section and Range). Tiger_evid is filled as `CT_image`.
