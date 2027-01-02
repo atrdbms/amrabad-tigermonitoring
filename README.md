@@ -143,6 +143,10 @@ Everyone else does not see these buttons, and the service refuses their edits.
 The service moves the row to the tab **Deleted_Records** with the date and who deleted it; the photo stays in Drive. To
 bring a record back, copy its cells from that tab to a new row of the records tab. A deleted Sl_No is not given again.
 
+After **30 days** (`DELETED_KEEP_DAYS` in `Code.gs`) the daily trigger **removeOldDeleted** removes the row from
+`Deleted_Records` and moves its photo to the Drive bin. A photo that a record or tiger profile still uses stays. The
+trigger is set once: Apps Script → Triggers → Add trigger → removeOldDeleted, Time-driven, Day timer.
+
 If you change `Code.gs` later: **Deploy → Manage deployments → ✏ → Version: New version → Deploy** (the URL stays the same).
 
 ## Tiger photo upload

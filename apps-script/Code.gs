@@ -12,6 +12,7 @@
  *   A change there works at once. Old rows without a Gmail, and the Password column, are not used any more,
  *   and the Role column neither.
  *   A deleted record is moved to the tab "Deleted_Records" with the date and the name of who deleted it.
+ *   After DELETED_KEEP_DAYS days the daily trigger "removeOldDeleted" removes it there and moves its photo to the Drive bin.
  *   The "Tiger photo upload" page needs no account: it can only add photos and never receives any tiger record.
  *   Set Active to "No" (or delete the row) to remove someone's access immediately.
  *
@@ -38,6 +39,7 @@ const SHEET_NAME = 'Sheet1';                     // tab that holds the records
 const PROFILES_SHEET = 'Tiger_Profiles';         // optional tab: Tiger_ID | Profile_Photo_URL | Name | Remarks
 const USERS_SHEET = 'Users';                     // who is kept out (see above)
 const DELETED_SHEET = 'Deleted_Records';         // records deleted on the website are moved here
+const DELETED_KEEP_DAYS = 30;                    // and removed from there, with their photos, after this many days
 // ATR-DBMS login service: "loginApiUrl" in atr-dbms/app-config.json. Change both together.
 const LOGIN_API = 'https://script.google.com/macros/s/AKfycbwvmGPHFnjDk7HLuOZHKKPa44dZyuRMwQZSj-3gWrCF70ySaoGEfAQZNsj9m9OTT0p-Mw/exec';
 const KEY_COLUMN = 'Sl_No';                      // unique number of each record
@@ -379,7 +381,7 @@ function writeRecord_(req, user) {
 
     if (req.action === 'add') {
       // numbers of deleted records are never given again: ID_Queue and Photo_Index still hold them
-      const max = keys.concat(deletedKeys_()).reduce(function (m, k) { return Math.max(m, Number(k) || 0); }, 0);
+      const max = keys.concat(deletedKeys_(), lastDeletedNo_()).reduce(function (m, k) { return Math.max(m, Number(k) || 0); }, 0);
       key = String(max + 1);
       values[KEY_COLUMN] = key;
       rowNum = lastRow + 1;
@@ -465,6 +467,7 @@ function deleteRecord_(req, user) {
     SpreadsheetApp.flush();                        // the copy is safe before the row goes
     sh.deleteRow(rows[0]);
     stopIdentification_(key);
+    keepNumber_(key);
     console.log(user.username + ' deleted record ' + key);
     return { ok: true, key: key };
   } finally {
@@ -486,6 +489,67 @@ function deletedKeys_() {
   if (!sh || sh.getLastRow() < 2) return [];
   const k = sheetHeaders_(sh).indexOf(KEY_COLUMN);
   return k < 0 ? [] : sh.getRange(2, k + 1, sh.getLastRow() - 1, 1).getDisplayValues().map(function (r) { return r[0]; });
+}
+/** The highest Sl_No ever deleted. Kept apart, because rows leave Deleted_Records after DELETED_KEEP_DAYS days. */
+function lastDeletedNo_() { return Number(PropertiesService.getScriptProperties().getProperty('LAST_DELETED_NO')) || 0; }
+function keepNumber_(key) {
+  const n = Number(key) || 0;
+  if (n > lastDeletedNo_()) PropertiesService.getScriptProperties().setProperty('LAST_DELETED_NO', String(n));
+}
+/**
+ * DAILY TRIGGER (Apps Script → Triggers → removeOldDeleted, time-driven, day timer). Removes records that were deleted
+ * more than DELETED_KEEP_DAYS days ago from Deleted_Records and moves their photos to the Drive bin (Google empties it
+ * after 30 more days). A photo stays if any record, tiger profile or newer deleted record still has it, so also when
+ * the record was put back. If a photo cannot be moved, its row stays, with the reason in the column Photo_Note.
+ */
+function removeOldDeleted() {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    const bin = deletedSheet_(false);
+    if (!bin || bin.getLastRow() < 2) { console.log('No deleted records.'); return; }
+    const ss = SpreadsheetApp.openById(SPREADSHEET_ID), live = ss.getSheetByName(SHEET_NAME), profiles = ss.getSheetByName(PROFILES_SHEET);
+    if (!live || live.getLastRow() < 2) throw new Error('The records tab was not found or is empty. Nothing was removed.');
+    const H = sheetHeaders_(bin), at = H.indexOf('Deleted_At'), k = H.indexOf(KEY_COLUMN), u = H.indexOf(PHOTO_URL_COLUMN);
+    if (at < 0 || k < 0) throw new Error('Deleted_Records has no column Deleted_At or ' + KEY_COLUMN + '. Nothing was removed.');
+    const v = bin.getRange(2, 1, bin.getLastRow() - 1, H.length).getValues();
+    const limit = Date.now() - DELETED_KEEP_DAYS * 86400000;
+    // a row without a proper date is never removed
+    const old = v.map(function (r) { const t = new Date(r[at]).getTime(); return r[at] !== '' && t > Date.UTC(2026, 0, 1) && t < limit; });
+    const used = {};                               // every Drive file named anywhere in what stays
+    const use = function (rows) {
+      rows.forEach(function (r) { r.forEach(function (c) { (String(c).match(/[\w-]{20,}/g) || []).forEach(function (id) { used[id] = true; }); }); });
+    };
+    use(live.getDataRange().getDisplayValues());
+    if (profiles) use(profiles.getDataRange().getDisplayValues());
+    use(v.filter(function (r, i) { return !old[i]; }));
+
+    let removed = 0, photos = 0;
+    for (let i = v.length - 1; i >= 0; i--) {      // from the bottom, so the row numbers above stay right
+      if (!old[i]) continue;
+      const links = u < 0 ? [] : String(v[i][u]).match(/(?:\/d\/|[?&]id=)[\w-]{20,}/g) || [];
+      let problem = '';
+      links.forEach(function (m) {
+        const id = m.replace(/^(\/d\/|[?&]id=)/, '');
+        if (used[id]) return;
+        try {
+          const f = DriveApp.getFileById(id);
+          if (!f.isTrashed()) { f.setTrashed(true); photos++; }
+        } catch (err) { problem = String(err && err.message || err); }
+      });
+      if (problem) {
+        if (H.indexOf('Photo_Note') < 0) { addColumn_(bin, 'Photo_Note'); H.push('Photo_Note'); }
+        bin.getRange(i + 2, H.indexOf('Photo_Note') + 1).setValue('Photo not deleted: ' + problem);
+        continue;
+      }
+      keepNumber_(v[i][k]);
+      bin.deleteRow(i + 2);
+      removed++;
+    }
+    console.log(removed + ' old deleted records removed, ' + photos + ' photos moved to the Drive bin.');
+  } finally {
+    lock.releaseLock();
+  }
 }
 /** A photo of a deleted record that still waits is not sent to the Tiger Stripes ID server any more. */
 function stopIdentification_(key) {
